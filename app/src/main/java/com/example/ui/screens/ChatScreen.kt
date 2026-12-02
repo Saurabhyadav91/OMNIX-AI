@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -122,12 +126,40 @@ fun ChatScreen(
     var showClearDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
-    val startVoiceCapture = remember(onStartVoiceInput) {
-        {
-            onStartVoiceInput { recognized ->
-                inputText = recognized
+    val voiceActivityFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val recognized = matches?.firstOrNull()?.trim().orEmpty()
+            if (recognized.isNotEmpty()) {
                 onSendMessage(recognized)
                 inputText = ""
+            }
+        }
+    }
+
+    val startVoiceCapture = remember(onStartVoiceInput, context, strings.speechNotSupported) {
+        {
+            if (SpeechRecognizer.isRecognitionAvailable(context)) {
+                onStartVoiceInput { recognized ->
+                    inputText = recognized
+                    onSendMessage(recognized)
+                    inputText = ""
+                }
+            } else {
+                try {
+                    val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                        )
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, strings.statusListening)
+                    }
+                    voiceActivityFallbackLauncher.launch(speechIntent)
+                } catch (_: Exception) {
+                    onShowToast(strings.speechNotSupported)
+                }
             }
         }
     }

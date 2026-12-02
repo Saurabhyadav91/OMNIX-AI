@@ -62,19 +62,41 @@ object SensitiveActionHelper {
     }
 
     fun launchMessaging(context: Context, phoneNumber: String, body: String): Boolean {
-        return try {
-            val cleanNumber = phoneNumber.trim()
-            val intent = Intent(Intent.ACTION_SENDTO).apply {
-                data = Uri.parse("smsto:$cleanNumber")
-                if (body.isNotBlank()) {
-                    putExtra("sms_body", body.trim())
-                }
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val cleanNumber = phoneNumber.trim()
+        val cleanBody = body.trim()
+        val candidates = buildList {
+            if (cleanNumber.isNotEmpty()) {
+                add(
+                    Intent(Intent.ACTION_SENDTO).apply {
+                        data = Uri.parse("smsto:$cleanNumber")
+                        if (cleanBody.isNotBlank()) putExtra("sms_body", cleanBody)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            } else {
+                add(
+                    Intent(Intent.ACTION_SENDTO).apply {
+                        data = Uri.parse("smsto:")
+                        if (cleanBody.isNotBlank()) putExtra("sms_body", cleanBody)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+                add(
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        if (cleanBody.isNotBlank()) putExtra(Intent.EXTRA_TEXT, cleanBody)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
             }
-            context.startActivity(intent)
-            true
-        } catch (_: Exception) {
-            false
         }
+        for (intent in candidates) {
+            try {
+                context.startActivity(intent)
+                return true
+            } catch (_: Exception) {
+            }
+        }
+        return false
     }
 }
