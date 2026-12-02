@@ -157,8 +157,16 @@ class ChatRepository(private val dao: OmnixDao) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Gemini streaming failed", e)
-            val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
-                ?: "Unable to reach OMNIX AI service."
+            val rawDetail = e.localizedMessage.orEmpty()
+            val detail = if (rawDetail.contains("Default FirebaseApp is not initialized", ignoreCase = true)) {
+                if (language == AppLanguage.HINDI) {
+                    "इस APK बिल्ड में Firebase कॉन्फ़िगरेशन (google-services.json) शामिल नहीं है। कृपया GitHub repo में app/google-services.json जोड़कर नया APK बिल्ड करें।"
+                } else {
+                    "Firebase configuration (google-services.json) is missing in this APK build. Add app/google-services.json to your GitHub repo and rebuild the APK."
+                }
+            } else {
+                rawDetail.takeIf { it.isNotBlank() } ?: "Unable to reach OMNIX AI service."
+            }
             emit(StreamChunkResult.Error(detail))
         }
     }.flowOn(Dispatchers.IO)
