@@ -16,6 +16,9 @@ import com.example.data.local.OmnixDatabase
 import com.example.data.preferences.OmnixSettings
 import com.example.data.preferences.ResponseStyle
 import com.example.data.preferences.SettingsRepository
+import com.example.data.repository.AppReleaseInfo
+import com.example.data.repository.AppUpdateCheckResult
+import com.example.data.repository.AppUpdateRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.NotesRepository
 import com.example.data.repository.StreamChunkResult
@@ -29,6 +32,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -41,6 +45,15 @@ sealed interface ChatStreamState {
     data class Error(val message: String, val failedPrompt: String) : ChatStreamState
 }
 
+sealed interface AppUpdateUiState {
+    data object Idle : AppUpdateUiState
+    data object Checking : AppUpdateUiState
+    data class Available(val release: AppReleaseInfo) : AppUpdateUiState
+    data class UpToDate(val latestRelease: AppReleaseInfo?) : AppUpdateUiState
+    data object NoReleasesYet : AppUpdateUiState
+    data class Error(val message: String) : AppUpdateUiState
+}
+
 class OmnixViewModel(application: Application) : AndroidViewModel(application) {
 
     private val db = OmnixDatabase.getInstance(application)
@@ -48,6 +61,7 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsRepository = SettingsRepository(application)
     private val notesRepository = NotesRepository(dao)
     private val chatRepository = ChatRepository(dao)
+    private val appUpdateRepository = AppUpdateRepository(application)
     private val networkMonitor = NetworkMonitor(application)
     private val voiceController = VoiceController(application)
 
@@ -100,6 +114,12 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingSensitiveAction = MutableStateFlow<PendingSensitiveAction?>(null)
     val pendingSensitiveAction: StateFlow<PendingSensitiveAction?> = _pendingSensitiveAction.asStateFlow()
 
+    private val _updateUiState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
+    val updateUiState: StateFlow<AppUpdateUiState> = _updateUiState.asStateFlow()
+
+    private val _pendingUpdateDialog = MutableStateFlow<AppReleaseInfo?>(null)
+    val pendingUpdateDialog: StateFlow<AppReleaseInfo?> = _pendingUpdateDialog.asStateFlow()
+
     private val _toastEvent = MutableSharedFlow<String>()
     val toastEvent: SharedFlow<String> = _toastEvent.asSharedFlow()
 
@@ -111,6 +131,16 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
                 voiceController.updateSettings(current.language, current.ttsSpeechRate)
             }
             .launchIn(viewModelScope)
+
+        viewModelScope.launch {
+            val initialSettings = settingsRepository.settingsFlow.first()
+            if (initialSettings.autoCheckUpdates && networkMonitor.refresh()) {
+                checkForUpdatesInternal(
+                    isManual = false,
+                    skippedTag = initialSettings.skippedUpdateTag
+                )
+            }
+        }
     }
 
     fun refreshConnectivity(): Boolean {
@@ -135,6 +165,58 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
     fun setAppShareUrl(url: String) {
         viewModelScope.launch {
             settingsRepository.setAppShareUrl(url)
+        }
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAutoCheckUpdates(enabled)
+        }
+    }
+
+    fun checkForUpdates(isManual: Boolean = true) {
+        viewModelScope.launch {
+            val currentSettings = settingsRepository.settingsFlow.first()
+            checkForUpdatesInternal(
+                isManual = isManual,
+                skippedTag = currentSettings.skippedUpdateTag
+            )
+        }
+    }
+
+    private suspend fun checkForUpdatesInternal(
+        isManual: Boolean,
+        skippedTag: String
+    ) {
+        if (_updateUiState.value is AppUpdateUiState.Checking) return
+        _updateUiState.value = AppUpdateUiState.Checking
+        when (val result = appUpdateRepository.checkForUpdates()) {
+            is AppUpdateCheckResult.UpdateAvailable -> {
+                _updateUiState.value = AppUpdateUiState.Available(result.release)
+                if (isManual || result.release.tagName != skippedTag) {
+                    _pendingUpdateDialog.value = result.release
+                }
+            }
+            is AppUpdateCheckResult.UpToDate -> {
+                _updateUiState.value = AppUpdateUiState.UpToDate(result.latestRelease)
+            }
+            is AppUpdateCheckResult.NoReleasesYet -> {
+                _updateUiState.value = AppUpdateUiState.NoReleasesYet
+            }
+            is AppUpdateCheckResult.Error -> {
+                _updateUiState.value = AppUpdateUiState.Error(result.message)
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _pendingUpdateDialog.value = null
+    }
+
+    fun skipUpdateVersion(tagName: String) {
+        _pendingUpdateDialog.value = null
+        viewModelScope.launch {
+            settingsRepository.setSkippedUpdateTag(tagName)
         }
     }
 
@@ -172,12 +254,24 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
         val prompt = rawPrompt.trim()
         if (prompt.isEmpty()) return
 
+        val currentSettings = settings.value
         val detectedAction = SensitiveActionHelper.detectActionFromPrompt(prompt)
         if (detectedAction != null) {
-            _pendingSensitiveAction.value = detectedAction
+            if (currentSettings.confirmSensitiveActions || detectedAction.phoneNumber.isBlank()) {
+                _pendingSensitiveAction.value = detectedAction
+            } else {
+                when (detectedAction.type) {
+                    SensitiveActionType.CALL ->
+                        SensitiveActionHelper.launchDialer(getApplication(), detectedAction.phoneNumber)
+                    SensitiveActionType.MESSAGE ->
+                        SensitiveActionHelper.launchMessaging(
+                            getApplication(),
+                            detectedAction.phoneNumber,
+                            detectedAction.messageBody
+                        )
+                }
+            }
         }
-
-        val currentSettings = settings.value
         val online = networkMonitor.refresh()
 
         activeGenerationJob?.cancel()

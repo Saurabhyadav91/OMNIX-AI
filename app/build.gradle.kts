@@ -18,6 +18,8 @@ android {
     targetSdk = 36
     versionCode = 1
     versionName = "1.0"
+    val ciBuildNumber = (project.findProperty("ciBuildNumber") as String?)?.toIntOrNull() ?: 0
+    buildConfigField("int", "CI_BUILD_NUMBER", "$ciBuildNumber")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

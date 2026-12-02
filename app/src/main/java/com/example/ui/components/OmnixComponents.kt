@@ -43,9 +43,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material3.AlertDialog
@@ -92,12 +94,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
 import com.example.core.AppLanguage
 import com.example.core.OmnixStrings
 import com.example.core.PendingSensitiveAction
 import com.example.core.SensitiveActionType
 import com.example.data.local.ItemPriority
+import com.example.data.repository.AppReleaseInfo
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CyberNavySurface
 import com.example.ui.theme.DeepCobalt
@@ -826,6 +830,141 @@ fun CreateNoteReminderDialog(
                 border = BorderStroke(1.dp, GlassBorderBlue)
             ) {
                 Text(strings.cancel, color = MistBlue)
+            }
+        }
+    )
+}
+
+@Composable
+fun AppUpdateDialog(
+    release: AppReleaseInfo,
+    strings: OmnixStrings,
+    onDismiss: () -> Unit,
+    onSkipVersion: () -> Unit,
+    onDownloadUpdate: () -> Unit
+) {
+    val currentLabel = if (BuildConfig.CI_BUILD_NUMBER > 0) {
+        "v${BuildConfig.VERSION_NAME}-b${BuildConfig.CI_BUILD_NUMBER}"
+    } else {
+        "v${BuildConfig.VERSION_NAME}"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CyberNavySurface,
+        titleContentColor = IceWhite,
+        textContentColor = MistBlue,
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.testTag("update_available_dialog"),
+        icon = {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(ElectricBlue.copy(alpha = 0.22f))
+                    .border(1.dp, ElectricCyan.copy(alpha = 0.7f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.SystemUpdate,
+                    contentDescription = null,
+                    tint = ElectricCyan
+                )
+            }
+        },
+        title = {
+            Text(
+                text = strings.updateDialogTitle,
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = strings.updateDialogSubtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MistBlue
+                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = ElevatedNavyCard,
+                    border = BorderStroke(1.dp, GlassBorderBlue),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = strings.updateCurrentVersionLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSlateBlue
+                            )
+                            Text(
+                                text = currentLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = IceWhite
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = strings.updateLatestVersionLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ElectricCyan
+                            )
+                            Text(
+                                text = release.tagName.ifBlank { release.title },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = EmeraldOnline
+                            )
+                        }
+                    }
+                }
+                if (release.notes.isNotBlank()) {
+                    Text(
+                        text = release.notes.take(240),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSlateBlue,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                androidx.compose.material3.TextButton(
+                    onClick = onSkipVersion,
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text(strings.updateSkipButton, color = MutedSlateBlue)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDownloadUpdate,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ElectricBlue,
+                    contentColor = IceWhite
+                ),
+                modifier = Modifier.testTag("update_download_confirm_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(strings.updateDownloadButton)
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                border = BorderStroke(1.dp, GlassBorderBlue)
+            ) {
+                Text(strings.updateLaterButton, color = MistBlue)
             }
         }
     )

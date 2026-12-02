@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -56,6 +57,7 @@ import com.example.core.PendingSensitiveAction
 import com.example.core.SensitiveActionType
 import com.example.core.stringsFor
 import com.example.data.local.NoteReminderEntity
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.CreateNoteReminderDialog
 import com.example.ui.components.OmnixBrandHeader
 import com.example.ui.components.SensitiveActionConfirmDialog
@@ -107,6 +109,21 @@ private fun launchAppUrlShareSheet(
     context.startActivity(Intent.createChooser(intent, strings.shareAppChooserTitle))
 }
 
+private fun openExternalUrl(
+    context: Context,
+    url: String,
+    onFailed: () -> Unit
+) {
+    try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        onFailed()
+    }
+}
+
 @Composable
 fun OmnixApp(
     viewModel: OmnixViewModel
@@ -129,6 +146,8 @@ fun OmnixApp(
     val isSpeaking by viewModel.isSpeaking.collectAsStateWithLifecycle()
     val speakingMessageId by viewModel.speakingMessageId.collectAsStateWithLifecycle()
     val pendingSensitiveAction by viewModel.pendingSensitiveAction.collectAsStateWithLifecycle()
+    val updateUiState by viewModel.updateUiState.collectAsStateWithLifecycle()
+    val pendingUpdateDialog by viewModel.pendingUpdateDialog.collectAsStateWithLifecycle()
 
     val strings = remember(settings.language) { stringsFor(settings.language) }
 
@@ -389,6 +408,16 @@ fun OmnixApp(
                                             strings = strings
                                         )
                                     },
+                                    updateUiState = updateUiState,
+                                    onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
+                                    onCheckForUpdates = { viewModel.checkForUpdates(isManual = true) },
+                                    onDownloadUpdate = { downloadUrl ->
+                                        openExternalUrl(
+                                            context = context,
+                                            url = downloadUrl,
+                                            onFailed = { viewModel.emitToast(strings.updateCheckFailedLabel) }
+                                        )
+                                    },
                                     onShowToast = viewModel::emitToast
                                 )
                             }
@@ -448,6 +477,23 @@ fun OmnixApp(
                     type = action.type,
                     phoneNumber = phone,
                     messageBody = body
+                )
+            }
+        )
+    }
+
+    pendingUpdateDialog?.let { release ->
+        AppUpdateDialog(
+            release = release,
+            strings = strings,
+            onDismiss = viewModel::dismissUpdateDialog,
+            onSkipVersion = { viewModel.skipUpdateVersion(release.tagName) },
+            onDownloadUpdate = {
+                viewModel.dismissUpdateDialog()
+                openExternalUrl(
+                    context = context,
+                    url = release.downloadUrl,
+                    onFailed = { viewModel.emitToast(strings.updateCheckFailedLabel) }
                 )
             }
         )

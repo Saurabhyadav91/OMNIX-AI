@@ -28,6 +28,9 @@ enum class ResponseStyle(val labelEn: String, val labelHi: String) {
 const val DEFAULT_OMNIX_APP_URL =
     "https://ais-pre-3kuyasgu7hemwraqh6ufg5-523627085615.asia-southeast1.run.app"
 
+const val DEFAULT_OMNIX_RELEASES_URL =
+    "https://github.com/Saurabhyadav91/OMNIX-AI/releases/latest"
+
 data class OmnixSettings(
     val language: AppLanguage = AppLanguage.ENGLISH,
     val autoSpeakReplies: Boolean = false,
@@ -35,7 +38,9 @@ data class OmnixSettings(
     val confirmSensitiveActions: Boolean = true,
     val isProPreviewEnabled: Boolean = false,
     val responseStyle: ResponseStyle = ResponseStyle.BALANCED,
-    val appShareUrl: String = DEFAULT_OMNIX_APP_URL
+    val appShareUrl: String = DEFAULT_OMNIX_APP_URL,
+    val autoCheckUpdates: Boolean = true,
+    val skippedUpdateTag: String = ""
 )
 
 class SettingsRepository(private val context: Context) {
@@ -48,6 +53,8 @@ class SettingsRepository(private val context: Context) {
         val PRO_PREVIEW = booleanPreferencesKey("pro_preview_enabled")
         val RESPONSE_STYLE = stringPreferencesKey("response_style")
         val APP_SHARE_URL = stringPreferencesKey("app_share_url")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
     }
 
     val settingsFlow: Flow<OmnixSettings> = context.omnixDataStore.data.map { prefs ->
@@ -58,7 +65,9 @@ class SettingsRepository(private val context: Context) {
             confirmSensitiveActions = prefs[Keys.CONFIRM_SENSITIVE] ?: true,
             isProPreviewEnabled = prefs[Keys.PRO_PREVIEW] ?: false,
             responseStyle = ResponseStyle.fromName(prefs[Keys.RESPONSE_STYLE]),
-            appShareUrl = prefs[Keys.APP_SHARE_URL]?.takeIf { it.isNotBlank() } ?: DEFAULT_OMNIX_APP_URL
+            appShareUrl = prefs[Keys.APP_SHARE_URL]?.takeIf { it.isNotBlank() } ?: DEFAULT_OMNIX_APP_URL,
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            skippedUpdateTag = prefs[Keys.SKIPPED_UPDATE_TAG].orEmpty()
         )
     }
 
@@ -89,5 +98,13 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAppShareUrl(url: String) {
         val trimmed = url.trim().ifEmpty { DEFAULT_OMNIX_APP_URL }
         context.omnixDataStore.edit { it[Keys.APP_SHARE_URL] = trimmed }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.omnixDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun setSkippedUpdateTag(tag: String) {
+        context.omnixDataStore.edit { it[Keys.SKIPPED_UPDATE_TAG] = tag.trim() }
     }
 }

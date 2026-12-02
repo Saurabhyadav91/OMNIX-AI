@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,17 +63,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.core.AppLanguage
 import com.example.core.OmnixStrings
 import com.example.data.preferences.DEFAULT_OMNIX_APP_URL
+import com.example.data.preferences.DEFAULT_OMNIX_RELEASES_URL
 import com.example.data.preferences.OmnixSettings
 import com.example.data.preferences.ResponseStyle
+import com.example.ui.AppUpdateUiState
 import com.example.ui.components.GlowCard
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricCyan
@@ -102,11 +106,14 @@ fun SettingsScreen(
     onSelectResponseStyle: (ResponseStyle) -> Unit,
     onUpdateAppShareUrl: (String) -> Unit,
     onShareAppUrl: (String) -> Unit,
+    updateUiState: AppUpdateUiState,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onDownloadUpdate: (String) -> Unit,
     onShowToast: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val isHindi = settings.language == AppLanguage.HINDI
     var isExportingApk by remember { mutableStateOf(false) }
@@ -584,6 +591,33 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .testTag("settings_share_url_input")
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = editableAppUrl.trim() == DEFAULT_OMNIX_APP_URL,
+                            onClick = {
+                                editableAppUrl = DEFAULT_OMNIX_APP_URL
+                                onUpdateAppShareUrl(DEFAULT_OMNIX_APP_URL)
+                            },
+                            label = { Text(strings.sharePresetWebLink) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ElectricBlue.copy(alpha = 0.25f),
+                                selectedLabelColor = ElectricCyan
+                            )
+                        )
+                        FilterChip(
+                            selected = editableAppUrl.trim() == DEFAULT_OMNIX_RELEASES_URL,
+                            onClick = {
+                                editableAppUrl = DEFAULT_OMNIX_RELEASES_URL
+                                onUpdateAppShareUrl(DEFAULT_OMNIX_RELEASES_URL)
+                            },
+                            label = { Text(strings.sharePresetApkLink) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ElectricBlue.copy(alpha = 0.25f),
+                                selectedLabelColor = ElectricCyan
+                            )
+                        )
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -622,7 +656,8 @@ fun SettingsScreen(
                             onClick = {
                                 val target = editableAppUrl.trim()
                                 if (target.startsWith("https://") || target.startsWith("http://")) {
-                                    clipboardManager.setText(AnnotatedString(target))
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("OMNIX App URL", target))
                                     onUpdateAppShareUrl(target)
                                     onShowToast(strings.appUrlCopiedSuccess)
                                 } else {
@@ -644,6 +679,161 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(strings.copyLinkButton, color = ElectricCyan)
+                        }
+                    }
+                }
+            }
+
+            // 7. App Updates (GitHub Releases)
+            item {
+                val currentVersionBadge = if (BuildConfig.CI_BUILD_NUMBER > 0) {
+                    "v${BuildConfig.VERSION_NAME}-b${BuildConfig.CI_BUILD_NUMBER}"
+                } else {
+                    "v${BuildConfig.VERSION_NAME}"
+                }
+                GlowCard(
+                    highlightGlow = updateUiState is AppUpdateUiState.Available,
+                    modifier = Modifier.testTag("settings_updates_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.SystemUpdate,
+                                contentDescription = null,
+                                tint = ElectricCyan
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = strings.updatesSectionTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = IceWhite
+                            )
+                        }
+                        PlanBadge(text = currentVersionBadge, color = ElectricCyan)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = strings.updatesSectionDesc,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MistBlue
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.autoCheckUpdatesLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = IceWhite,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Switch(
+                            checked = settings.autoCheckUpdates,
+                            onCheckedChange = onToggleAutoCheckUpdates,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = IceWhite,
+                                checkedTrackColor = ElectricBlue
+                            ),
+                            modifier = Modifier.testTag("settings_autoupdate_switch")
+                        )
+                    }
+
+                    when (updateUiState) {
+                        is AppUpdateUiState.Available -> {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "${strings.updateAvailableBanner} ${updateUiState.release.tagName}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = EmeraldOnline
+                            )
+                        }
+                        is AppUpdateUiState.UpToDate -> {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            val suffix = updateUiState.latestRelease?.tagName?.let { " ($it)" }.orEmpty()
+                            Text(
+                                text = "${strings.updateUpToDateLabel}$suffix",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = EmeraldOnline
+                            )
+                        }
+                        is AppUpdateUiState.NoReleasesYet -> {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = strings.updateNoReleasesLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MistBlue
+                            )
+                        }
+                        is AppUpdateUiState.Error -> {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "${strings.updateCheckFailedLabel} (${updateUiState.message})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MistBlue
+                            )
+                        }
+                        else -> Unit
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    if (updateUiState is AppUpdateUiState.Available) {
+                        Button(
+                            onClick = { onDownloadUpdate(updateUiState.release.downloadUrl) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldOnline,
+                                contentColor = Color(0xFF031525)
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_download_update_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.updateDownloadButton)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
+                    OutlinedButton(
+                        onClick = onCheckForUpdates,
+                        enabled = updateUiState !is AppUpdateUiState.Checking,
+                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_check_update_button")
+                    ) {
+                        if (updateUiState is AppUpdateUiState.Checking) {
+                            CircularProgressIndicator(
+                                color = ElectricCyan,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.checkingUpdatesLabel, color = ElectricCyan)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.SystemUpdate,
+                                contentDescription = null,
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.checkForUpdatesButton, color = ElectricCyan)
                         }
                     }
                 }
