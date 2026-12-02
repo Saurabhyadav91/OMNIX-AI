@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Message
+import androidx.compose.material.icons.automirrored.filled.PhoneCallback
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -42,7 +43,6 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.PhoneCallback
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.RingVolume
 import androidx.compose.material.icons.filled.Wifi
@@ -849,7 +849,7 @@ private fun IncomingEventCard(
                         .height(48.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.PhoneCallback,
+                        imageVector = Icons.AutoMirrored.Filled.PhoneCallback,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
