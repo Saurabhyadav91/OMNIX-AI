@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Assemble & Release Debug APK
+    name: Assemble & Release OMNIX APK
     runs-on: ubuntu-latest
 
     steps:
@@ -35,7 +35,7 @@ jobs:
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Prepare debug keystore
+      - name: Prepare signing keystores
         run: |
           if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
             tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
@@ -43,6 +43,11 @@ jobs:
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
+          rm -f /tmp/omnix-upload-key.jks
+          keytool -importkeystore \
+            -srckeystore debug.keystore -srcstoretype JKS -srcstorepass android -srcalias androiddebugkey \
+            -destkeystore /tmp/omnix-upload-key.jks -deststoretype PKCS12 -deststorepass android -destalias upload -destkeypass android \
+            -noprompt
 
       - name: Verify or restore google-services.json
         env:
@@ -51,8 +56,11 @@ jobs:
           if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
           fi
+          if [ ! -f app/google-services.json ] && [ -f google-services.json.base64 ]; then
+            tr -d '\r\n' < google-services.json.base64 | base64 -d > app/google-services.json || rm -f app/google-services.json
+          fi
           if [ ! -f app/google-services.json ]; then
-            echo "::error::app/google-services.json is missing. Upload app/google-services.json to this repo or add GOOGLE_SERVICES_JSON in GitHub Actions Secrets."
+            echo "::error::app/google-services.json is missing. Upload app/google-services.json or add GOOGLE_SERVICES_JSON in GitHub Actions Secrets."
             exit 1
           fi
 
@@ -61,19 +69,23 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon -PciBuildNumber=${{ github.run_number }}
+      - name: Build Release APK
+        env:
+          KEYSTORE_PATH: /tmp/omnix-upload-key.jks
+          STORE_PASSWORD: android
+          KEY_PASSWORD: android
+        run: gradle :app:assembleRelease --no-daemon -PciBuildNumber=${{ github.run_number }}
 
       - name: Prepare APK artifact
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/OMNIX-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/OMNIX.apk
 
-      - name: Upload OMNIX Debug APK Artifact
+      - name: Upload OMNIX APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OMNIX-debug-apk
-          path: dist/OMNIX-debug.apk
+          name: OMNIX-apk
+          path: dist/OMNIX.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -85,9 +97,9 @@ jobs:
           TAG="v${VERSION_NAME:-1.0}-b${{ github.run_number }}"
           NOTES="Automated OMNIX Android APK build #${{ github.run_number }} (commit ${{ github.sha }}). Install over your existing OMNIX app without losing local notes or settings."
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/OMNIX-debug.apk --clobber
+            gh release upload "$TAG" dist/OMNIX.apk --clobber
           else
-            gh release create "$TAG" dist/OMNIX-debug.apk \
+            gh release create "$TAG" dist/OMNIX.apk \
               --title "OMNIX $TAG" \
               --notes "$NOTES" \
               --latest
