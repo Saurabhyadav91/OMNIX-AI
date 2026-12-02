@@ -40,7 +40,8 @@ data class OmnixSettings(
     val responseStyle: ResponseStyle = ResponseStyle.BALANCED,
     val appShareUrl: String = DEFAULT_OMNIX_APP_URL,
     val autoCheckUpdates: Boolean = true,
-    val skippedUpdateTag: String = ""
+    val skippedUpdateTag: String = "",
+    val autoAnnounceIncoming: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
@@ -55,6 +56,7 @@ class SettingsRepository(private val context: Context) {
         val APP_SHARE_URL = stringPreferencesKey("app_share_url")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
+        val AUTO_ANNOUNCE_INCOMING = booleanPreferencesKey("auto_announce_incoming")
     }
 
     val settingsFlow: Flow<OmnixSettings> = context.omnixDataStore.data.map { prefs ->
@@ -67,7 +69,8 @@ class SettingsRepository(private val context: Context) {
             responseStyle = ResponseStyle.fromName(prefs[Keys.RESPONSE_STYLE]),
             appShareUrl = prefs[Keys.APP_SHARE_URL]?.takeIf { it.isNotBlank() } ?: DEFAULT_OMNIX_APP_URL,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
-            skippedUpdateTag = prefs[Keys.SKIPPED_UPDATE_TAG].orEmpty()
+            skippedUpdateTag = prefs[Keys.SKIPPED_UPDATE_TAG].orEmpty(),
+            autoAnnounceIncoming = prefs[Keys.AUTO_ANNOUNCE_INCOMING] ?: false
         )
     }
 
@@ -106,5 +109,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setSkippedUpdateTag(tag: String) {
         context.omnixDataStore.edit { it[Keys.SKIPPED_UPDATE_TAG] = tag.trim() }
+    }
+
+    suspend fun setAutoAnnounceIncoming(enabled: Boolean) {
+        context.omnixDataStore.edit { it[Keys.AUTO_ANNOUNCE_INCOMING] = enabled }
     }
 }

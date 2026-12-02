@@ -11,4 +11,5 @@
     <string name="cd_toggle_complete">Toggle completion</string>
     <string name="cd_add_note">Add note or reminder</string>
     <string name="cd_share_app">Share OMNIX app link</string>
+    <string name="notification_listener_label">OMNIX Call &amp; Message AI</string>
 </resources>

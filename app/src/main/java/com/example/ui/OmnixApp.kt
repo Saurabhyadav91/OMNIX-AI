@@ -18,9 +18,11 @@ import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -61,9 +63,14 @@ import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.CreateNoteReminderDialog
 import com.example.ui.components.OmnixBrandHeader
 import com.example.ui.components.SensitiveActionConfirmDialog
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.NotesScreen
+import com.example.ui.screens.PhoneControlScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.CyberNavySurface
 import com.example.ui.theme.DeepSpaceNavy
@@ -76,6 +83,7 @@ import com.example.ui.theme.MutedSlateBlue
 object OmnixRoutes {
     const val DASHBOARD = "dashboard"
     const val CHAT = "chat"
+    const val CONTROL = "control"
     const val NOTES = "notes"
     const val SETTINGS = "settings"
 }
@@ -148,6 +156,20 @@ fun OmnixApp(
     val pendingSensitiveAction by viewModel.pendingSensitiveAction.collectAsStateWithLifecycle()
     val updateUiState by viewModel.updateUiState.collectAsStateWithLifecycle()
     val pendingUpdateDialog by viewModel.pendingUpdateDialog.collectAsStateWithLifecycle()
+    val phoneControlState by viewModel.phoneControlState.collectAsStateWithLifecycle()
+    val incomingEvents by viewModel.incomingEvents.collectAsStateWithLifecycle()
+    val isNotificationAccessGranted by viewModel.isNotificationAccessGranted.collectAsStateWithLifecycle()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshPhoneControlStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val strings = remember(settings.language) { stringsFor(settings.language) }
 
@@ -176,6 +198,13 @@ fun OmnixApp(
                 selectedIcon = Icons.AutoMirrored.Filled.Chat,
                 unselectedIcon = Icons.AutoMirrored.Outlined.Chat,
                 testTag = "nav_chat"
+            ),
+            NavDestinationItem(
+                route = OmnixRoutes.CONTROL,
+                label = strings.navControl,
+                selectedIcon = Icons.Filled.Tune,
+                unselectedIcon = Icons.Outlined.Tune,
+                testTag = "nav_control"
             ),
             NavDestinationItem(
                 route = OmnixRoutes.NOTES,
@@ -372,6 +401,33 @@ fun OmnixApp(
                                     onStartVoiceInput = viewModel::startVoiceInput,
                                     onStopVoiceInput = viewModel::stopVoiceInput,
                                     onShowToast = viewModel::emitToast
+                                )
+                            }
+
+                            composable(OmnixRoutes.CONTROL) {
+                                PhoneControlScreen(
+                                    strings = strings,
+                                    language = settings.language,
+                                    isOnline = isOnline,
+                                    autoAnnounceIncoming = settings.autoAnnounceIncoming,
+                                    isNotificationAccessGranted = isNotificationAccessGranted,
+                                    incomingEvents = incomingEvents,
+                                    phoneControlState = phoneControlState,
+                                    onOpenNotificationAccess = viewModel::openNotificationAccessSettings,
+                                    onToggleAutoAnnounce = viewModel::setAutoAnnounceIncoming,
+                                    onClearIncoming = viewModel::clearIncomingEvents,
+                                    onGenerateAiReply = viewModel::generateAiReplyForEvent,
+                                    onSendDirectReply = { eventId, replyText ->
+                                        viewModel.sendIncomingReply(context, eventId, replyText)
+                                    },
+                                    onSpeakIncoming = viewModel::speakIncomingEvent,
+                                    onCallNumber = viewModel::requestCallNumber,
+                                    onSendMessage = viewModel::requestSendMessage,
+                                    onGenerateMessageDraft = viewModel::generateAiMessageDraft,
+                                    onToggleFlashlight = viewModel::toggleFlashlight,
+                                    onMediaVolumeChange = viewModel::setMediaVolume,
+                                    onRingVolumeChange = viewModel::setRingVolume,
+                                    onToggleRingMute = viewModel::toggleRingMute
                                 )
                             }
 

@@ -7,8 +7,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.AppLanguage
 import com.example.core.NetworkMonitor
 import com.example.core.PendingSensitiveAction
+import com.example.core.PhoneControlHelper
+import com.example.core.PhoneControlState
 import com.example.core.SensitiveActionHelper
 import com.example.core.SensitiveActionType
+import com.example.core.stringsFor
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ItemPriority
 import com.example.data.local.NoteReminderEntity
@@ -22,6 +25,9 @@ import com.example.data.repository.AppUpdateRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.NotesRepository
 import com.example.data.repository.StreamChunkResult
+import com.example.notifications.IncomingCommBus
+import com.example.notifications.IncomingCommEvent
+import com.example.notifications.IncomingCommType
 import com.example.notifications.ReminderScheduler
 import com.example.voice.VoiceController
 import kotlinx.coroutines.Job
@@ -64,6 +70,7 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
     private val appUpdateRepository = AppUpdateRepository(application)
     private val networkMonitor = NetworkMonitor(application)
     private val voiceController = VoiceController(application)
+    private val phoneControlHelper = PhoneControlHelper(application)
 
     val settings: StateFlow<OmnixSettings> = settingsRepository.settingsFlow
         .stateIn(
@@ -123,6 +130,14 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
     private val _toastEvent = MutableSharedFlow<String>()
     val toastEvent: SharedFlow<String> = _toastEvent.asSharedFlow()
 
+    val phoneControlState: StateFlow<PhoneControlState> = phoneControlHelper.state
+    val incomingEvents: StateFlow<List<IncomingCommEvent>> = IncomingCommBus.events
+
+    private val _isNotificationAccessGranted = MutableStateFlow(
+        IncomingCommBus.isNotificationListenerEnabled(application)
+    )
+    val isNotificationAccessGranted: StateFlow<Boolean> = _isNotificationAccessGranted.asStateFlow()
+
     private var activeGenerationJob: Job? = null
 
     init {
@@ -141,6 +156,28 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+
+        IncomingCommBus.newEventStream
+            .onEach { event ->
+                val currentSettings = settings.value
+                if (currentSettings.autoAnnounceIncoming) {
+                    val announcement = if (currentSettings.language == AppLanguage.HINDI) {
+                        if (event.type == IncomingCommType.CALL) {
+                            "${event.sender} का कॉल आ रहा है।"
+                        } else {
+                            "${event.sender} का नया संदेश: ${event.body.take(120)}"
+                        }
+                    } else {
+                        if (event.type == IncomingCommType.CALL) {
+                            "Incoming call from ${event.sender}."
+                        } else {
+                            "New message from ${event.sender}: ${event.body.take(120)}"
+                        }
+                    }
+                    voiceController.speak(announcement)
+                }
+            }
+            .launchIn(viewModelScope)
     }
 
     fun refreshConnectivity(): Boolean {
@@ -255,6 +292,22 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
         if (prompt.isEmpty()) return
 
         val currentSettings = settings.value
+        val phoneCmd = PhoneControlHelper.detectCommand(prompt)
+        if (phoneCmd != null) {
+            val ok = phoneControlHelper.executeCommand(phoneCmd)
+            val reply = PhoneControlHelper.describeCommandResult(phoneCmd, ok, currentSettings.language)
+            activeGenerationJob?.cancel()
+            activeGenerationJob = viewModelScope.launch {
+                chatRepository.saveMessage("user", prompt, currentSettings.language)
+                val savedId = chatRepository.saveMessage("model", reply, currentSettings.language)
+                _chatStreamState.value = ChatStreamState.Idle
+                if (settings.value.autoSpeakReplies) {
+                    voiceController.speak(reply, savedId)
+                }
+            }
+            return
+        }
+
         val detectedAction = SensitiveActionHelper.detectActionFromPrompt(prompt)
         if (detectedAction != null) {
             if (currentSettings.confirmSensitiveActions || detectedAction.phoneNumber.isBlank()) {
@@ -529,6 +582,166 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAutoAnnounceIncoming(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAutoAnnounceIncoming(enabled)
+        }
+    }
+
+    fun refreshPhoneControlStatus() {
+        _isNotificationAccessGranted.value =
+            IncomingCommBus.isNotificationListenerEnabled(getApplication())
+        phoneControlHelper.refreshState()
+    }
+
+    fun openNotificationAccessSettings() {
+        IncomingCommBus.openNotificationListenerSettings(getApplication())
+    }
+
+    fun toggleFlashlight() {
+        if (!phoneControlHelper.toggleFlashlight()) {
+            val msg = if (settings.value.language == AppLanguage.HINDI) {
+                "इस डिवाइस पर फ़्लैशलाइट उपलब्ध नहीं है।"
+            } else {
+                "Flashlight is not available on this device."
+            }
+            emitToast(msg)
+        }
+    }
+
+    fun setMediaVolume(level: Int) {
+        phoneControlHelper.setMediaVolume(level)
+    }
+
+    fun setRingVolume(level: Int) {
+        phoneControlHelper.setRingVolume(level)
+    }
+
+    fun toggleRingMute() {
+        phoneControlHelper.toggleRingMute()
+    }
+
+    fun clearIncomingEvents() {
+        IncomingCommBus.clearEvents()
+    }
+
+    fun speakIncomingEvent(event: IncomingCommEvent) {
+        val text = if (settings.value.language == AppLanguage.HINDI) {
+            if (event.type == IncomingCommType.CALL) {
+                "${event.sender} का कॉल। ${event.body}"
+            } else {
+                "${event.sender} का संदेश: ${event.body}"
+            }
+        } else {
+            if (event.type == IncomingCommType.CALL) {
+                "Call from ${event.sender}. ${event.body}"
+            } else {
+                "Message from ${event.sender}: ${event.body}"
+            }
+        }
+        voiceController.speak(text) { unavailable -> emitToast(unavailable) }
+    }
+
+    fun generateAiReplyForEvent(eventId: String) {
+        val target = incomingEvents.value.firstOrNull { it.id == eventId } ?: return
+        val currentLang = settings.value.language
+        if (!networkMonitor.refresh()) {
+            emitToast(
+                if (currentLang == AppLanguage.HINDI) "AI उत्तर के लिए इंटरनेट कनेक्शन आवश्यक है।"
+                else "Internet connection is required for AI reply."
+            )
+            return
+        }
+        IncomingCommBus.setGeneratingReply(eventId, true)
+        viewModelScope.launch {
+            val prompt = if (target.type == IncomingCommType.CALL) {
+                "Draft a short, polite SMS callback reply to an incoming/missed call from '${target.sender}'. Context: ${target.body}"
+            } else {
+                "Draft a short, natural reply to this incoming message on ${target.appName} from '${target.sender}': \"${target.body}\""
+            }
+            val result = chatRepository.generateSingleReply(prompt, currentLang)
+            result.onSuccess { reply ->
+                IncomingCommBus.updateSuggestedReply(eventId, reply)
+            }.onFailure { err ->
+                IncomingCommBus.setGeneratingReply(eventId, false)
+                emitToast(err.localizedMessage ?: "Failed to generate AI reply")
+            }
+        }
+    }
+
+    fun sendIncomingReply(context: Context, eventId: String, replyText: String) {
+        val clean = replyText.trim()
+        if (clean.isEmpty()) return
+        val strings = stringsFor(settings.value.language)
+        if (IncomingCommBus.sendDirectReply(context, eventId, clean)) {
+            emitToast(strings.replySentSuccess)
+        } else {
+            val target = incomingEvents.value.firstOrNull { it.id == eventId }
+            val digitOnly = target?.sender?.filter { it.isDigit() || it == '+' }.orEmpty()
+            SensitiveActionHelper.launchMessaging(context, digitOnly, clean)
+            emitToast(strings.replyFallbackOpened)
+        }
+    }
+
+    fun generateAiMessageDraft(
+        topic: String,
+        recipientName: String,
+        onDraftReady: (String) -> Unit
+    ) {
+        val currentLang = settings.value.language
+        if (!networkMonitor.refresh()) {
+            emitToast(
+                if (currentLang == AppLanguage.HINDI) "AI ड्राफ्ट के लिए इंटरनेट कनेक्शन आवश्यक है।"
+                else "Internet connection is required for AI drafting."
+            )
+            onDraftReady("")
+            return
+        }
+        viewModelScope.launch {
+            val prompt = buildString {
+                append("Write a concise, polite personal message")
+                if (recipientName.isNotBlank()) {
+                    append(" to $recipientName")
+                }
+                append(" about: $topic")
+            }
+            val result = chatRepository.generateSingleReply(prompt, currentLang)
+            result.onSuccess { draft ->
+                onDraftReady(draft)
+            }.onFailure { err ->
+                emitToast(err.localizedMessage ?: "Failed to draft message")
+                onDraftReady("")
+            }
+        }
+    }
+
+    fun requestCallNumber(phoneNumber: String) {
+        val clean = phoneNumber.trim()
+        if (settings.value.confirmSensitiveActions || clean.isEmpty()) {
+            requestSensitiveAction(
+                PendingSensitiveAction(type = SensitiveActionType.CALL, phoneNumber = clean)
+            )
+        } else {
+            SensitiveActionHelper.launchDialer(getApplication(), clean)
+        }
+    }
+
+    fun requestSendMessage(phoneNumber: String, messageBody: String) {
+        val cleanPhone = phoneNumber.trim()
+        val cleanBody = messageBody.trim()
+        if (settings.value.confirmSensitiveActions || cleanPhone.isEmpty()) {
+            requestSensitiveAction(
+                PendingSensitiveAction(
+                    type = SensitiveActionType.MESSAGE,
+                    phoneNumber = cleanPhone,
+                    messageBody = cleanBody
+                )
+            )
+        } else {
+            SensitiveActionHelper.launchMessaging(getApplication(), cleanPhone, cleanBody)
+        }
+    }
+
     fun emitToast(message: String) {
         viewModelScope.launch {
             _toastEvent.emit(message)
@@ -538,6 +751,7 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         voiceController.release()
+        phoneControlHelper.release()
         networkMonitor.unregister()
     }
 }

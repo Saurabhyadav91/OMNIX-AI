@@ -836,6 +836,26 @@ fun SettingsScreen(
                             Text(strings.checkForUpdatesButton, color = ElectricCyan)
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { onDownloadUpdate(DEFAULT_OMNIX_RELEASES_URL) },
+                        border = BorderStroke(1.dp, GlassBorderBlue),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_open_releases_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Link,
+                            contentDescription = null,
+                            tint = MistBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(strings.openReleasesPageButton, color = MistBlue)
+                    }
                 }
             }
 

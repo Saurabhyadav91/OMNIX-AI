@@ -171,6 +171,41 @@ class ChatRepository(private val dao: OmnixDao) {
         }
     }.flowOn(Dispatchers.IO)
 
+    suspend fun generateSingleReply(
+        prompt: String,
+        language: AppLanguage
+    ): Result<String> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val langHint = if (language == AppLanguage.HINDI) {
+            "Respond naturally in Hindi (or Hinglish if the incoming message is Hinglish), concise and polite, ready to send as a reply or SMS without extra quotes."
+        } else {
+            "Respond concisely, politely, and naturally, ready to send directly as a reply or SMS without extra quotes."
+        }
+        val fullPrompt = "[$langHint]\n\n$prompt"
+        try {
+            val response = withTimeout(25_000L) {
+                baseModel.generateContent(fullPrompt)
+            }
+            val text = response.text?.trim().orEmpty()
+            if (text.isNotEmpty()) {
+                return@withContext Result.success(text)
+            }
+        } catch (_: Exception) {
+        }
+        return@withContext try {
+            val fallback = withTimeout(20_000L) {
+                fastFallbackModel.generateContent(fullPrompt)
+            }
+            val text = fallback.text?.trim().orEmpty()
+            if (text.isNotEmpty()) {
+                Result.success(text)
+            } else {
+                Result.failure(IllegalStateException("Empty AI response"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     private fun buildAlternatingHistory(messages: List<ChatMessageEntity>): List<Content> {
         val paired = mutableListOf<Content>()
         var pendingUser: ChatMessageEntity? = null

@@ -27,12 +27,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Message
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.AddAlert
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.Button
@@ -136,7 +136,7 @@ fun DashboardScreen(
             QuickActionItem(
                 id = "new_note",
                 label = strings.actionNewNote,
-                icon = Icons.Filled.NoteAdd,
+                icon = Icons.AutoMirrored.Filled.NoteAdd,
                 accent = ElectricCyan,
                 testTag = "qa_new_note",
                 onClick = onOpenCreateNote

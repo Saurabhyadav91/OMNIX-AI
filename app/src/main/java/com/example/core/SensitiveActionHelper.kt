@@ -21,18 +21,28 @@ object SensitiveActionHelper {
         val trimmed = prompt.trim()
         val lower = trimmed.lowercase()
 
+        if (lower.startsWith("how ") || lower.startsWith("what ") || lower.startsWith("why ") ||
+            lower.startsWith("explain ") || lower.contains("kya hai") || lower.contains("kaise ")
+        ) {
+            return null
+        }
+
         val phoneRegex = Regex("""(\+?\d[\d\s\-]{5,}\d)""")
         val foundPhone = phoneRegex.find(trimmed)?.value?.replace(Regex("""[\s\-]"""), "") ?: ""
 
         return when {
-            lower.startsWith("call ") || lower.contains("phone call") || lower.contains("कॉल करें") -> {
+            lower.startsWith("call ") || lower.startsWith("dial ") ||
+                lower.contains("phone call") || lower.contains("call karo") ||
+                lower.contains("कॉल करें") || lower.contains("कॉल करो") -> {
                 PendingSensitiveAction(
                     type = SensitiveActionType.CALL,
                     phoneNumber = foundPhone
                 )
             }
             lower.startsWith("text ") || lower.startsWith("sms ") || lower.startsWith("message ") ||
-                lower.contains("send message") || lower.contains("मैसेज भेजें") -> {
+                lower.contains("send message") || lower.contains("message bhejo") ||
+                lower.contains("message karo") || lower.contains("मैसेज भेजें") ||
+                lower.contains("मैसेज करो") -> {
                 val body = trimmed
                     .replaceFirst(Regex("""^(text|sms|message|send message to)\s+""", RegexOption.IGNORE_CASE), "")
                     .replace(foundPhone, "")
