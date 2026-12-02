@@ -1,0 +1,6 @@
+{
+  "name": "OMNIX",
+  "description": "Futuristic AI assistant app with voice input, text-to-speech, bilingual Hindi and English support, local notes, and reminders.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

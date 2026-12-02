@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="omnix_navy_deep">#FF050A18</color>
+    <color name="omnix_navy_surface">#FF0B1426</color>
+    <color name="omnix_electric_blue">#FF2979FF</color>
+    <color name="omnix_cyan_glow">#FF00E5FF</color>
+</resources>

@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">OMNIX</string>
+    <string name="app_tagline">One Intelligence. Every Possibility.</string>
+    <string name="cd_omnix_logo">OMNIX neural core logo</string>
+    <string name="cd_hero_banner">OMNIX futuristic neural core backdrop</string>
+    <string name="cd_voice_input">Activate voice input</string>
+    <string name="cd_send_message">Send message</string>
+    <string name="cd_speak_message">Speak message aloud</string>
+    <string name="cd_stop_speaking">Stop speaking</string>
+    <string name="cd_delete_item">Delete item</string>
+    <string name="cd_toggle_complete">Toggle completion</string>
+    <string name="cd_add_note">Add note or reminder</string>
+    <string name="cd_share_app">Share OMNIX app link</string>
+</resources>

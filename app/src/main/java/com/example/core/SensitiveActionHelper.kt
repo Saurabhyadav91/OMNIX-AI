@@ -1,0 +1,80 @@
+package com.example.core
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+
+enum class SensitiveActionType {
+    CALL,
+    MESSAGE
+}
+
+data class PendingSensitiveAction(
+    val type: SensitiveActionType,
+    val phoneNumber: String = "",
+    val messageBody: String = ""
+)
+
+object SensitiveActionHelper {
+
+    fun detectActionFromPrompt(prompt: String): PendingSensitiveAction? {
+        val trimmed = prompt.trim()
+        val lower = trimmed.lowercase()
+
+        val phoneRegex = Regex("""(\+?\d[\d\s\-]{5,}\d)""")
+        val foundPhone = phoneRegex.find(trimmed)?.value?.replace(Regex("""[\s\-]"""), "") ?: ""
+
+        return when {
+            lower.startsWith("call ") || lower.contains("phone call") || lower.contains("कॉल करें") -> {
+                PendingSensitiveAction(
+                    type = SensitiveActionType.CALL,
+                    phoneNumber = foundPhone
+                )
+            }
+            lower.startsWith("text ") || lower.startsWith("sms ") || lower.startsWith("message ") ||
+                lower.contains("send message") || lower.contains("मैसेज भेजें") -> {
+                val body = trimmed
+                    .replaceFirst(Regex("""^(text|sms|message|send message to)\s+""", RegexOption.IGNORE_CASE), "")
+                    .replace(foundPhone, "")
+                    .trim()
+                PendingSensitiveAction(
+                    type = SensitiveActionType.MESSAGE,
+                    phoneNumber = foundPhone,
+                    messageBody = body
+                )
+            }
+            else -> null
+        }
+    }
+
+    fun launchDialer(context: Context, phoneNumber: String): Boolean {
+        return try {
+            val cleanNumber = phoneNumber.trim()
+            val intent = Intent(Intent.ACTION_DIAL).apply {
+                data = if (cleanNumber.isNotEmpty()) Uri.parse("tel:$cleanNumber") else Uri.parse("tel:")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun launchMessaging(context: Context, phoneNumber: String, body: String): Boolean {
+        return try {
+            val cleanNumber = phoneNumber.trim()
+            val intent = Intent(Intent.ACTION_SENDTO).apply {
+                data = Uri.parse("smsto:$cleanNumber")
+                if (body.isNotBlank()) {
+                    putExtra("sms_body", body.trim())
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+}
