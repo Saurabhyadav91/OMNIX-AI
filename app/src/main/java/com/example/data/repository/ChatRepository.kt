@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.BuildConfig
 import com.example.core.AppLanguage
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.OmnixDao
@@ -94,20 +95,12 @@ class ChatRepository(private val dao: OmnixDao) {
         createModel(modelName = FALLBACK_MODEL_NAME, level = ThinkingLevel.MINIMAL)
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        return false
-    }
+    private fun isTransientAiFailure(e: Exception): Boolean =
+        classifyTransientFailure(
+            isTimeoutOrQuota = e is RequestTimeoutException || e is QuotaExceededException,
+            isServerException = e is ServerException,
+            rawMessage = e.message
+        )
 
     val messagesFlow: Flow<List<ChatMessageEntity>> = dao.observeChatMessages()
 
@@ -404,16 +397,62 @@ class ChatRepository(private val dao: OmnixDao) {
         }
     }
 
-    private fun mapAiErrorMessage(e: Exception, language: AppLanguage): String {
-        val rawDetail = e.localizedMessage.orEmpty()
-        return if (rawDetail.contains("Default FirebaseApp is not initialized", ignoreCase = true)) {
-            if (language == AppLanguage.HINDI) {
-                "इस APK बिल्ड में Firebase कॉन्फ़िगरेशन (google-services.json) शामिल नहीं है।"
-            } else {
-                "Firebase configuration (google-services.json) is missing in this APK build."
+    private fun mapAiErrorMessage(e: Exception, language: AppLanguage): String =
+        formatAiErrorMessage(
+            rawDetail = e.localizedMessage,
+            language = language,
+            isDebugBuild = BuildConfig.DEBUG
+        )
+
+    companion object {
+        internal fun classifyTransientFailure(
+            isTimeoutOrQuota: Boolean,
+            isServerException: Boolean,
+            rawMessage: String?
+        ): Boolean {
+            if (isTimeoutOrQuota) return true
+            if (isServerException) {
+                val message = rawMessage.orEmpty().lowercase()
+                if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                    return false
+                }
+                return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                    TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
             }
-        } else {
-            rawDetail.takeIf { it.isNotBlank() } ?: "Unable to reach OMNIX AI service."
+            return false
+        }
+
+        internal fun formatAiErrorMessage(
+            rawDetail: String?,
+            language: AppLanguage,
+            isDebugBuild: Boolean
+        ): String {
+            val clean = rawDetail.orEmpty().trim()
+            if (clean.contains("Default FirebaseApp is not initialized", ignoreCase = true)) {
+                return if (language == AppLanguage.HINDI) {
+                    "इस APK बिल्ड में Firebase कॉन्फ़िगरेशन (google-services.json) शामिल नहीं है।"
+                } else {
+                    "Firebase configuration (google-services.json) is missing in this APK build."
+                }
+            }
+            if (clean.contains("app check", ignoreCase = true) ||
+                clean.contains("attestation", ignoreCase = true)
+            ) {
+                return if (isDebugBuild) {
+                    if (language == AppLanguage.HINDI) {
+                        "$clean\n\nइस Debug APK के लिए फ़ोन के Logcat (DebugAppCheckProvider) से UUID कॉपी करके Firebase Console → App Check → Apps → Manage debug tokens में जोड़ें।"
+                    } else {
+                        "$clean\n\nFor a physical device Debug APK, copy your DebugAppCheckProvider UUID from Logcat (`adb logcat -s DebugAppCheckProvider`) and register it in Firebase Console → App Check → Apps → Manage debug tokens."
+                    }
+                } else {
+                    if (language == AppLanguage.HINDI) {
+                        "$clean\n\nरिलीज़ बिल्ड में Play Integrity App Check सक्रिय है। कृपया जांचें कि Firebase Console में Play Integrity और SHA-256 कॉन्फ़िगर हैं।"
+                    } else {
+                        "$clean\n\nRelease builds use Play Integrity App Check. Verify Play Integrity is enabled and your release SHA-256 is registered in Firebase Console."
+                    }
+                }
+            }
+            return clean.ifBlank { "Unable to reach OMNIX AI service." }
         }
     }
 

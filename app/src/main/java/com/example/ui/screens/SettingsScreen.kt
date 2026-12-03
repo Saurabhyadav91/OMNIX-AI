@@ -93,6 +93,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.BuildConfig
 import com.example.billing.PlayBillingUiState
+import com.example.core.AppCheckProviderKind
+import com.example.core.AppCheckVariantDiagnosticsCard
 import com.example.core.AppLanguage
 import com.example.core.OmnixStrings
 import com.example.core.PhoneDiagnosticsAndApps
@@ -414,25 +416,48 @@ fun SettingsScreen(
                                 color = if (firebaseHealthy) EmeraldOnline else AmberWarning
                             )
                             Spacer(modifier = Modifier.height(4.dp))
+                            val providerLabel = when (firebaseConfigStatus.appCheckProviderKind) {
+                                AppCheckProviderKind.DEBUG_PROVIDER ->
+                                    if (isHindi) "Debug Provider (Debug APK)" else "Debug Provider (Debug APK)"
+                                AppCheckProviderKind.PLAY_INTEGRITY_PROVIDER ->
+                                    if (isHindi) "Play Integrity Provider (Release APK)" else "Play Integrity Provider (Release APK)"
+                            }
                             if (firebaseHealthy) {
                                 Text(
                                     text = if (isHindi) {
-                                        "Firebase, Firestore डेटाबेस, Google Auth और App Check कॉन्फ़िगर हैं।"
+                                        "Firebase, Firestore, Google Auth और App Check ($providerLabel) सक्रिय हैं।"
                                     } else {
-                                        "FirebaseApp, Firestore database, Google Auth OAuth client, and App Check are configured in this build."
+                                        "FirebaseApp, Firestore, Google Auth, and App Check ($providerLabel) are active."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.textSecondary
                                 )
+                                if (firebaseConfigStatus.appCheckProviderKind == AppCheckProviderKind.DEBUG_PROVIDER) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = if (isHindi) {
+                                            "भौतिक फ़ोन Debug APK के लिए Logcat (DebugAppCheckProvider) से टोकन UUID Firebase Console → App Check → Manage debug tokens में जोड़ें।"
+                                        } else {
+                                            "On a physical phone, register your Logcat DebugAppCheckProvider UUID in Firebase Console → App Check → Manage debug tokens."
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textSecondary
+                                    )
+                                }
                             } else {
                                 Text(
-                                    text = "Missing: ${firebaseConfigStatus.missingItems.joinToString(", ")}. Place real app/google-services.json and register release/debug SHA-1 in Firebase Console.",
+                                    text = "Missing: ${firebaseConfigStatus.missingItems.joinToString(", ")}. App Check mode: $providerLabel.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = AmberWarning
                                 )
                             }
                         }
                     }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    AppCheckVariantDiagnosticsCard(
+                        isHindi = isHindi,
+                        onShowToast = onShowToast
+                    )
                 }
             }
 
