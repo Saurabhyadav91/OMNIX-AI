@@ -430,9 +430,9 @@ class ChatRepository(private val dao: OmnixDao) {
             val clean = rawDetail.orEmpty().trim()
             if (clean.contains("Default FirebaseApp is not initialized", ignoreCase = true)) {
                 return if (language == AppLanguage.HINDI) {
-                    "इस APK बिल्ड में Firebase कॉन्फ़िगरेशन (google-services.json) शामिल नहीं है।"
+                    "इस APK बिल्ड में Firebase कॉन्फ़िगरेशन (google-services.json) शामिल नहीं है। GitHub Secrets में GOOGLE_SERVICES_JSON जोड़कर नया APK बनाएँ।"
                 } else {
-                    "Firebase configuration (google-services.json) is missing in this APK build."
+                    "Firebase configuration (google-services.json) is missing in this APK build. Add GOOGLE_SERVICES_JSON in GitHub Actions Secrets and rebuild."
                 }
             }
             if (clean.contains("app check", ignoreCase = true) ||
@@ -440,16 +440,26 @@ class ChatRepository(private val dao: OmnixDao) {
             ) {
                 return if (isDebugBuild) {
                     if (language == AppLanguage.HINDI) {
-                        "$clean\n\nइस Debug APK के लिए फ़ोन के Logcat (DebugAppCheckProvider) से UUID कॉपी करके Firebase Console → App Check → Apps → Manage debug tokens में जोड़ें।"
+                        "$clean\n\nPhone-Only Fix: Settings → App Check Debug टूल में 'Generate UUID' (या Console का टोकन) Save करें, फिर Firebase Console → App Check → Apps → Manage debug tokens में जोड़कर 'Test App Check' दबाएँ।"
                     } else {
-                        "$clean\n\nFor a physical device Debug APK, copy your DebugAppCheckProvider UUID from Logcat (`adb logcat -s DebugAppCheckProvider`) and register it in Firebase Console → App Check → Apps → Manage debug tokens."
+                        "$clean\n\nPhone-Only Fix: Open Settings → App Check Debug Setup, generate or save a Debug UUID, register it in Firebase Console → App Check → Apps → Manage debug tokens, and tap 'Test App Check'."
                     }
                 } else {
                     if (language == AppLanguage.HINDI) {
-                        "$clean\n\nरिलीज़ बिल्ड में Play Integrity App Check सक्रिय है। कृपया जांचें कि Firebase Console में Play Integrity और SHA-256 कॉन्फ़िगर हैं।"
+                        "$clean\n\nरिलीज़ बिल्ड में Play Integrity App Check सक्रिय है। कृपया जांचें कि Firebase Console में Play Integrity और रिलीज़ SHA-256 कॉन्फ़िगर हैं।"
                     } else {
                         "$clean\n\nRelease builds use Play Integrity App Check. Verify Play Integrity is enabled and your release SHA-256 is registered in Firebase Console."
                     }
+                }
+            }
+            if (clean.contains("firebaseai", ignoreCase = true) ||
+                clean.contains("generativeai", ignoreCase = true) ||
+                clean.contains("PERMISSION_DENIED", ignoreCase = true)
+            ) {
+                return if (language == AppLanguage.HINDI) {
+                    "$clean\n\nजांचें कि Firebase Console में Firebase AI Logic (Gemini API) सक्रिय है और App Check टोकन मान्य है।"
+                } else {
+                    "$clean\n\nVerify Firebase AI Logic (Gemini API) is enabled in your Firebase Console and App Check verification succeeds in Settings."
                 }
             }
             return clean.ifBlank { "Unable to reach OMNIX AI service." }

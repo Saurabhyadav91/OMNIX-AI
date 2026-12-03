@@ -37,6 +37,7 @@ import com.example.data.local.UserMemoryEntity
 import com.example.data.preferences.AccentPalette
 import com.example.data.preferences.NetworkPreference
 import com.example.data.preferences.OmnixSettings
+import com.example.data.preferences.QuotaPolicy
 import com.example.data.preferences.ResponseStyle
 import com.example.data.preferences.SettingsRepository
 import com.example.data.preferences.SubscriptionTier
@@ -88,9 +89,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 sealed interface ChatStreamState {
     data object Idle : ChatStreamState
@@ -234,6 +232,8 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isBluetoothMicConnected = MutableStateFlow(voiceController.isBluetoothMicConnected())
     val isBluetoothMicConnected: StateFlow<Boolean> = _isBluetoothMicConnected.asStateFlow()
+
+    private var lastAppCheckVerified: Boolean? = null
 
     private val _firebaseConfigStatus = MutableStateFlow(FirebaseConfigDiagnostics.inspect(application))
     val firebaseConfigStatus: StateFlow<FirebaseConfigStatus> = _firebaseConfigStatus.asStateFlow()
@@ -807,13 +807,26 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun onUserSignedIn(user: FirebaseUser) {
         _currentUser.value = user
-        cloudSyncRepository.syncUserProfile(
+        _firebaseConfigStatus.value = FirebaseConfigDiagnostics.inspect(
+            context = getApplication(),
+            appCheckVerified = lastAppCheckVerified
+        )
+        val profileSyncRes = cloudSyncRepository.syncUserProfile(
             uid = user.uid,
             displayName = user.displayName ?: "OMNIX User",
             email = user.email,
             photoUrl = user.photoUrl?.toString(),
             language = settings.value.language
         )
+        profileSyncRes.onFailure { err ->
+            val detail = err.localizedMessage.orEmpty()
+            val msg = if (settings.value.language == AppLanguage.HINDI) {
+                "Google साइन-इन हो गया, लेकिन Firestore प्रोफ़ाइल सिंक विफल रहा: ${detail.ifBlank { "App Check/Rules जांचें" }}"
+            } else {
+                "Signed in with Google, but Firestore profile sync failed: ${detail.ifBlank { "check App Check and Firestore rules" }}"
+            }
+            _toastEvent.emit(msg)
+        }
         if (settings.value.cloudMemorySyncEnabled) {
             startCloudMemoryObserver(user.uid)
             syncAllMemoriesNow()
@@ -1125,12 +1138,28 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
+            val todayIso = QuotaPolicy.currentIsoDate()
+            val hasAttachment = attachedBitmap != null || attachedBytes != null
+            val shouldUseBackend = !hasAttachment &&
+                currentSettings.useBackendGateway &&
+                BackendUrlValidator.normalizeAndValidate(currentSettings.backendBaseUrl).isSuccess
+
+            if (!shouldUseBackend && !QuotaPolicy.canConsumeDirectAi(currentSettings, todayIso)) {
+                val cap = QuotaPolicy.resolveDirectAiCap(currentSettings)
+                _chatStreamState.value = ChatStreamState.Error(
+                    QuotaPolicy.quotaExceededMessage(currentSettings.language, cap),
+                    prompt
+                )
+                return@launch
+            }
+
             _chatStreamState.value = ChatStreamState.Loading
-            val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-            settingsRepository.recordAiUsage(todayIso)
+            if (!shouldUseBackend) {
+                settingsRepository.recordAiUsage(todayIso)
+            }
             val savedMemories = memoryRepository.getMemoriesSnapshot()
 
-            if (attachedBitmap != null || attachedBytes != null) {
+            if (hasAttachment) {
                 val res = chatRepository.analyzeImageOrDocument(
                     prompt = prompt,
                     bitmap = attachedBitmap,
@@ -1153,8 +1182,6 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // Route text chat through authenticated FastAPI Backend if explicitly enabled
-            val shouldUseBackend = currentSettings.useBackendGateway &&
-                BackendUrlValidator.normalizeAndValidate(currentSettings.backendBaseUrl).isSuccess
             if (shouldUseBackend) {
                 val idToken = backendClient.getFirebaseIdToken()
                 if (idToken.isNullOrBlank()) {
@@ -1603,7 +1630,18 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
         _diagnostics.value = PhoneDiagnosticsAndApps.readDiagnostics(getApplication())
         _wakeCapabilityReport.value = OmnixWakeWordCapabilities.inspect(getApplication())
         _isBluetoothMicConnected.value = voiceController.isBluetoothMicConnected()
-        _firebaseConfigStatus.value = FirebaseConfigDiagnostics.inspect(getApplication())
+        _firebaseConfigStatus.value = FirebaseConfigDiagnostics.inspect(
+            context = getApplication(),
+            appCheckVerified = lastAppCheckVerified
+        )
+    }
+
+    fun refreshFirebaseDiagnostics(appCheckVerified: Boolean? = lastAppCheckVerified) {
+        lastAppCheckVerified = appCheckVerified
+        _firebaseConfigStatus.value = FirebaseConfigDiagnostics.inspect(
+            context = getApplication(),
+            appCheckVerified = appCheckVerified
+        )
     }
 
     fun refreshInstalledApps() {
@@ -1662,8 +1700,16 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
             )
             return
         }
+        val currentSettings = settings.value
+        val todayIso = QuotaPolicy.currentIsoDate()
+        if (!QuotaPolicy.canConsumeDirectAi(currentSettings, todayIso)) {
+            val cap = QuotaPolicy.resolveDirectAiCap(currentSettings)
+            emitToast(QuotaPolicy.quotaExceededMessage(currentLang, cap))
+            return
+        }
         IncomingCommBus.setGeneratingReply(eventId, true)
         viewModelScope.launch {
+            settingsRepository.recordAiUsage(todayIso)
             val prompt = if (target.type == IncomingCommType.CALL) {
                 "Draft a short, polite SMS callback reply to an incoming/missed call from '${target.sender}'. Context: ${target.body}"
             } else {
@@ -1698,7 +1744,8 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
         recipientName: String,
         onDraftReady: (String) -> Unit
     ) {
-        val currentLang = settings.value.language
+        val currentSettings = settings.value
+        val currentLang = currentSettings.language
         if (!refreshConnectivity()) {
             emitToast(
                 if (currentLang == AppLanguage.HINDI) "AI ड्राफ्ट के लिए इंटरनेट कनेक्शन आवश्यक है।"
@@ -1707,7 +1754,15 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
             onDraftReady("")
             return
         }
+        val todayIso = QuotaPolicy.currentIsoDate()
+        if (!QuotaPolicy.canConsumeDirectAi(currentSettings, todayIso)) {
+            val cap = QuotaPolicy.resolveDirectAiCap(currentSettings)
+            emitToast(QuotaPolicy.quotaExceededMessage(currentLang, cap))
+            onDraftReady("")
+            return
+        }
         viewModelScope.launch {
+            settingsRepository.recordAiUsage(todayIso)
             val prompt = buildString {
                 append("Write a concise, polite personal message")
                 if (recipientName.isNotBlank()) append(" to $recipientName")
@@ -1798,9 +1853,17 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
             )
             return
         }
+        val currentSettings = settings.value
+        val todayIso = QuotaPolicy.currentIsoDate()
+        if (!QuotaPolicy.canConsumeDirectAi(currentSettings, todayIso)) {
+            val cap = QuotaPolicy.resolveDirectAiCap(currentSettings)
+            _aiStudioState.value = AiStudioUiState.Error(
+                QuotaPolicy.quotaExceededMessage(currentSettings.language, cap)
+            )
+            return
+        }
         viewModelScope.launch {
             _aiStudioState.value = AiStudioUiState.Running
-            val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
             settingsRepository.recordAiUsage(todayIso)
             val result = chatRepository.runAiStudioTool(
                 tool = tool,
@@ -1809,7 +1872,7 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
                 bitmap = bitmap,
                 attachmentBytes = attachmentBytes,
                 attachmentMimeType = attachmentMimeType,
-                language = settings.value.language
+                language = currentSettings.language
             )
             result.onSuccess { _aiStudioState.value = AiStudioUiState.ResultReady(it) }
                 .onFailure { _aiStudioState.value = AiStudioUiState.Error(it.localizedMessage ?: "AI tool error") }

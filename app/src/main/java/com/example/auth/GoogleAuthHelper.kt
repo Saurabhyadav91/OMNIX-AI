@@ -46,7 +46,7 @@ object GoogleAuthHelper {
         auth.currentUser?.let { return it }
 
         val webClientId = readWebClientId(activityContext)
-        if (webClientId.isBlank()) return null
+        if (!isValidWebClientId(webClientId)) return null
 
         val credentialManager = CredentialManager.create(activityContext)
         val googleIdOption = GetGoogleIdOption.Builder()
@@ -80,11 +80,13 @@ object GoogleAuthHelper {
 
     suspend fun signInWithGoogle(activityContext: Context): GoogleSignInResult {
         if (FirebaseApp.getApps(activityContext).isEmpty()) {
-            return GoogleSignInResult.Error("Firebase is not configured in this APK build.")
+            return GoogleSignInResult.Error("Firebase is not configured in this APK build (google-services.json missing).")
         }
         val webClientId = readWebClientId(activityContext)
-        if (webClientId.isBlank()) {
-            return GoogleSignInResult.Error("Google Sign-In client ID is missing. Add app/google-services.json to enable cloud sign-in.")
+        if (!isValidWebClientId(webClientId)) {
+            return GoogleSignInResult.Error(
+                "Valid Google OAuth Web Client ID is missing. Restore real google-services.json (with client_type: 3 web client) and enable Google Sign-In in Firebase Console."
+            )
         }
 
         val auth = FirebaseAuth.getInstance()
@@ -116,7 +118,7 @@ object GoogleAuthHelper {
             GoogleSignInResult.NoSavedAccounts
         } catch (e: Exception) {
             Log.e(TAG, "Google sign-in failed", e)
-            GoogleSignInResult.Error(e.localizedMessage ?: "Google Sign-In failed.")
+            GoogleSignInResult.Error(formatSignInException(e.localizedMessage))
         }
     }
 
@@ -135,6 +137,30 @@ object GoogleAuthHelper {
                 Log.w(TAG, "CredentialManager clearCredentialState error", e)
             }
         }
+    }
+
+    fun isValidWebClientId(raw: String?): Boolean {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isBlank()) return false
+        val upper = clean.uppercase()
+        if (upper.startsWith("YOUR_") || upper.contains("PLACEHOLDER") || upper.contains("REPLACE_ME")) {
+            return false
+        }
+        return true
+    }
+
+    fun formatSignInException(rawMessage: String?): String {
+        val clean = rawMessage?.trim().orEmpty()
+        val lower = clean.lowercase()
+        if (lower.contains("developer_error") ||
+            lower.contains("10:") ||
+            lower.contains("12500") ||
+            lower.contains("sha") ||
+            lower.contains("reauth")
+        ) {
+            return "$clean\n\nFix: Add your APK signing SHA-1 & SHA-256 fingerprints in Firebase Console → Project Settings → Android app, enable Google Sign-In, and rebuild with the updated google-services.json."
+        }
+        return clean.ifBlank { "Google Sign-In failed." }
     }
 
     private fun readWebClientId(context: Context): String {

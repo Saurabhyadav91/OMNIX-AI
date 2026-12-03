@@ -104,6 +104,7 @@ import com.example.data.preferences.DEFAULT_OMNIX_RELEASES_URL
 import com.example.data.preferences.FREE_DAILY_AI_LIMIT
 import com.example.data.preferences.NetworkPreference
 import com.example.data.preferences.OmnixSettings
+import com.example.data.preferences.QuotaPolicy
 import com.example.data.preferences.ResponseStyle
 import com.example.data.preferences.SubscriptionTier
 import com.example.data.repository.BackendUrlValidator
@@ -175,6 +176,7 @@ fun SettingsScreen(
     onExportDataJson: suspend () -> String,
     onDeleteAllData: () -> Unit,
     onShowToast: (String) -> Unit,
+    onAppCheckVerificationResult: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -432,13 +434,37 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.textSecondary
                                 )
+                                if (firebaseConfigStatus.firestoreDatabaseId.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = if (isHindi) {
+                                            "Firestore DB: ${firebaseConfigStatus.firestoreDatabaseId}"
+                                        } else {
+                                            "Firestore DB: ${firebaseConfigStatus.firestoreDatabaseId}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EmeraldOnline
+                                    )
+                                }
+                                if (firebaseConfigStatus.appCheckVerified != null) {
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = if (firebaseConfigStatus.appCheckVerified) {
+                                            if (isHindi) "App Check स्थिति: लाइव सत्यापित ✓" else "App Check status: Live verified ✓"
+                                        } else {
+                                            if (isHindi) "App Check स्थिति: टोकन सत्यापन विफल (नीचे जाँचें)" else "App Check status: Verification failed (see diagnostics below)"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (firebaseConfigStatus.appCheckVerified) EmeraldOnline else CrimsonError
+                                    )
+                                }
                                 if (firebaseConfigStatus.appCheckProviderKind == AppCheckProviderKind.DEBUG_PROVIDER) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
                                         text = if (isHindi) {
-                                            "भौतिक फ़ोन Debug APK के लिए Logcat (DebugAppCheckProvider) से टोकन UUID Firebase Console → App Check → Manage debug tokens में जोड़ें।"
+                                            "Phone-Only Setup: नीचे दिए 'App Check Debug टूल' से UUID जनरेट/कॉपी करके Firebase Console → App Check → Manage debug tokens में जोड़ें।"
                                         } else {
-                                            "On a physical phone, register your Logcat DebugAppCheckProvider UUID in Firebase Console → App Check → Manage debug tokens."
+                                            "Phone-Only Setup: Use the App Check Debug Setup card below to generate/save a UUID and register it in Firebase Console → App Check → Manage debug tokens."
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = palette.textSecondary
@@ -456,7 +482,8 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     AppCheckVariantDiagnosticsCard(
                         isHindi = isHindi,
-                        onShowToast = onShowToast
+                        onShowToast = onShowToast,
+                        onVerificationResult = onAppCheckVerificationResult
                     )
                 }
             }
@@ -900,19 +927,12 @@ fun SettingsScreen(
 
             // 6. Privacy, Consent, Quota, Memory & Data Ownership
             item {
-                val todayIso = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
-                val usedToday = if (settings.useBackendGateway) {
-                    settings.backendUsedToday
-                } else if (settings.dailyAiUsageDate == todayIso) {
-                    settings.dailyAiUsageCount
-                } else {
-                    0
+                val todayIso = remember { QuotaPolicy.currentIsoDate() }
+                val quotaSnapshot = remember(settings, todayIso) {
+                    QuotaPolicy.resolveEffectiveQuota(settings, todayIso)
                 }
-                val dailyCap = if (settings.useBackendGateway) {
-                    settings.backendDailyLimit.coerceAtLeast(1)
-                } else {
-                    FREE_DAILY_AI_LIMIT
-                }
+                val usedToday = quotaSnapshot.usedToday
+                val dailyCap = quotaSnapshot.dailyLimit
                 val quotaFraction = (usedToday.toFloat() / dailyCap.toFloat()).coerceIn(0f, 1f)
 
                 GlowCard(modifier = Modifier.testTag("settings_privacy_card")) {
@@ -967,19 +987,31 @@ fun SettingsScreen(
                         Text(
                             text = "$usedToday / $dailyCap (${settings.verifiedTier.name})",
                             style = MaterialTheme.typography.labelLarge,
-                            color = palette.primaryAccent
+                            color = if (quotaSnapshot.isLimitReached) AmberWarning else palette.primaryAccent
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     LinearProgressIndicator(
                         progress = { quotaFraction },
-                        color = palette.primaryAccent,
+                        color = if (quotaSnapshot.isLimitReached) AmberWarning else palette.primaryAccent,
                         trackColor = palette.elevatedCard,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(8.dp)
                             .clip(RoundedCornerShape(4.dp))
                     )
+                    if (quotaSnapshot.isLimitReached) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = if (isHindi) {
+                                "आज की AI सीमा पूरी हो गई है (ऑफ़लाइन टूल्स उपलब्ध हैं)।"
+                            } else {
+                                "Daily AI limit reached (offline tools remain available)."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberWarning
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(

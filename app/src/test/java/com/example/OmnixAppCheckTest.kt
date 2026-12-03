@@ -86,13 +86,16 @@ class OmnixAppCheckTest {
         )
         assertTrue(debugMessageEn.contains("Firebase App Check token is invalid."))
         assertTrue(debugMessageEn.contains("Manage debug tokens"))
+        assertFalse(debugMessageEn.contains("adb logcat"))
 
         val debugMessageHi = ChatRepository.formatAiErrorMessage(
             rawDetail = "Firebase App Check token is invalid.",
             language = AppLanguage.HINDI,
             isDebugBuild = true
         )
-        assertTrue(debugMessageHi.contains("DebugAppCheckProvider"))
+        assertTrue(debugMessageHi.contains("App Check Debug"))
+        assertTrue(debugMessageHi.contains("Manage debug tokens"))
+        assertFalse(debugMessageHi.contains("Logcat"))
 
         val releaseMessage = ChatRepository.formatAiErrorMessage(
             rawDetail = "Firebase App Check token is invalid.",

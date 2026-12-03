@@ -9,7 +9,8 @@ import androidx.compose.runtime.Composable
 @Composable
 fun AppCheckVariantDiagnosticsCard(
     isHindi: Boolean,
-    onShowToast: (String) -> Unit
+    onShowToast: (String) -> Unit,
+    onVerificationResult: (Boolean) -> Unit = {}
 ) {
     // No debug token diagnostics UI in release builds.
 }

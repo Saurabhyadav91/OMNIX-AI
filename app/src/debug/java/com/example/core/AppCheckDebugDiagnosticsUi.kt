@@ -63,7 +63,8 @@ private const val FIREBASE_APPCHECK_CONSOLE_URL = "https://console.firebase.goog
 @Composable
 fun AppCheckVariantDiagnosticsCard(
     isHindi: Boolean,
-    onShowToast: (String) -> Unit
+    onShowToast: (String) -> Unit,
+    onVerificationResult: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val palette = LocalOmnixPalette.current
@@ -202,6 +203,11 @@ fun AppCheckVariantDiagnosticsCard(
                     onClick = {
                         AppCheckVariantConfigurator.verifyLiveToken(context) { newState ->
                             verificationState = newState
+                            when (newState) {
+                                is AppCheckVerificationState.Verified -> onVerificationResult(true)
+                                is AppCheckVerificationState.Failed -> onVerificationResult(false)
+                                else -> Unit
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(

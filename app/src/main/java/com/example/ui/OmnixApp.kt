@@ -728,7 +728,8 @@ fun OmnixApp(
                                     },
                                     onExportDataJson = viewModel::exportAllUserDataJson,
                                     onDeleteAllData = viewModel::deleteAllLocalAndCloudData,
-                                    onShowToast = viewModel::emitToast
+                                    onShowToast = viewModel::emitToast,
+                                    onAppCheckVerificationResult = viewModel::refreshFirebaseDiagnostics
                                 )
                             }
                         }
