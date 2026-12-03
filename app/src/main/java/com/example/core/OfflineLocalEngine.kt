@@ -9,19 +9,67 @@ sealed interface OfflineActionIntent {
     data class LaunchApp(val query: String) : OfflineActionIntent
     data class CreateQuickNote(val title: String, val content: String, val isReminder: Boolean) : OfflineActionIntent
     data class LocalReply(val replyText: String) : OfflineActionIntent
+    data class SwitchLanguage(val language: AppLanguage, val replyText: String) : OfflineActionIntent
+    data class FetchWeather(val cityQuery: String) : OfflineActionIntent
+    data object OpenVoiceSettings : OfflineActionIntent
+    data object PauseVoiceSession : OfflineActionIntent
 }
 
 object OfflineLocalEngine {
+
+    private val WAKE_PREFIX_REGEX = Regex(
+        """^(?:hey\s+omnix|namaste\s+omnix|नमस्ते\s+omnix|नमस्ते\s+ओमनिक्स|हे\s+ओमनिक्स|omnix|ओमनिक्स)[\s,.:!?-]+""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun stripWakePrefix(rawPrompt: String): String {
+        return rawPrompt.trim().replaceFirst(WAKE_PREFIX_REGEX, "").trim()
+    }
 
     fun matchLocalIntent(
         prompt: String,
         language: AppLanguage,
         diagnostics: DeviceDiagnostics? = null
     ): OfflineActionIntent? {
-        val trimmed = prompt.trim()
+        val trimmed = stripWakePrefix(prompt)
         if (trimmed.isEmpty()) return null
         val lower = trimmed.lowercase()
         val hi = language == AppLanguage.HINDI
+
+        // 0. Language switching, voice tuning, and pause voice commands
+        when {
+            lower.contains("switch to hindi") || lower.contains("speak in hindi") ||
+                lower.contains("hindi mode") || lower.contains("हिंदी में बात") ||
+                lower.contains("भाषा हिंदी") -> {
+                return OfflineActionIntent.SwitchLanguage(
+                    language = AppLanguage.HINDI,
+                    replyText = "अब OMNIX हिंदी भाषा में सेट हो गया है।"
+                )
+            }
+            lower.contains("switch to english") || lower.contains("speak in english") ||
+                lower.contains("english mode") || lower.contains("अंग्रेज़ी में बात") -> {
+                return OfflineActionIntent.SwitchLanguage(
+                    language = AppLanguage.ENGLISH,
+                    replyText = "Switched OMNIX language to English."
+                )
+            }
+            lower.contains("change your voice") || lower.contains("change voice") ||
+                lower.contains("voice style") || lower.contains("आवाज़ बदल") -> {
+                return OfflineActionIntent.OpenVoiceSettings
+            }
+            lower == "pause voice" || lower == "stop listening" || lower == "pause listening" ||
+                lower.contains("सुनना बंद") || lower.contains("आवाज़ रोक") -> {
+                return OfflineActionIntent.PauseVoiceSession
+            }
+        }
+
+        // 0b. Weather command routing
+        if (lower.contains("weather") || lower.contains("मौसम")) {
+            val cityMatch = Regex("""(?:weather|मौसम)\s+(?:in|of|at|for|का|में)?\s*([a-zA-Z\p{L}\s]{2,40})""", RegexOption.IGNORE_CASE)
+                .find(trimmed)
+            val city = cityMatch?.groupValues?.getOrNull(1)?.trim().orEmpty().ifBlank { "Delhi" }
+            return OfflineActionIntent.FetchWeather(city)
+        }
 
         // 1. Navigation commands
         when {
@@ -52,9 +100,15 @@ object OfflineLocalEngine {
         }
 
         // 2. Quick Note / Reminder creation
-        if (lower.startsWith("remind me to ") || lower.startsWith("reminder: ") || lower.startsWith("रिमाइंडर ")) {
+        if (lower.startsWith("remind me to ") || lower.startsWith("create a reminder ") ||
+            lower.startsWith("create reminder ") || lower.startsWith("reminder: ") ||
+            lower.startsWith("रिमाइंडर ")
+        ) {
             val detail = trimmed
-                .replaceFirst(Regex("""^(remind me to|reminder:|रिमाइंडर)\s*""", RegexOption.IGNORE_CASE), "")
+                .replaceFirst(
+                    Regex("""^(remind me to|create a reminder|create reminder|reminder:|रिमाइंडर)\s*""", RegexOption.IGNORE_CASE),
+                    ""
+                )
                 .trim()
             if (detail.isNotBlank()) {
                 return OfflineActionIntent.CreateQuickNote(

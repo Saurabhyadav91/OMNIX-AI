@@ -73,7 +73,7 @@ jobs:
         run: python3 -m unittest discover -s backend/tests -v
 
       - name: Run Android JVM Unit Tests
-        run: gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --tests "com.example.Omnix*" --no-daemon
+        run: gradle :app:testDebugUnitTest --no-daemon
 
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-daemon -PciBuildNumber=${{ github.run_number }}

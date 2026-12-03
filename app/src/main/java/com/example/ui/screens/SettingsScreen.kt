@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
@@ -51,6 +54,7 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WorkspacePremium
@@ -88,6 +92,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.BuildConfig
+import com.example.billing.PlayBillingUiState
 import com.example.core.AppLanguage
 import com.example.core.OmnixStrings
 import com.example.core.PhoneDiagnosticsAndApps
@@ -97,10 +102,14 @@ import com.example.data.preferences.DEFAULT_OMNIX_RELEASES_URL
 import com.example.data.preferences.FREE_DAILY_AI_LIMIT
 import com.example.data.preferences.NetworkPreference
 import com.example.data.preferences.OmnixSettings
-import com.example.data.preferences.PRO_DAILY_AI_LIMIT
 import com.example.data.preferences.ResponseStyle
+import com.example.data.preferences.SubscriptionTier
+import com.example.data.repository.BackendUrlValidator
+import com.example.data.repository.FirebaseConfigStatus
 import com.example.ui.AppUpdateUiState
+import com.example.ui.BackendHealthUiState
 import com.example.ui.components.GlowCard
+import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.GoldPremium
@@ -116,6 +125,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
@@ -123,6 +138,9 @@ fun SettingsScreen(
     settings: OmnixSettings,
     currentUser: FirebaseUser?,
     isAuthBusy: Boolean,
+    firebaseConfigStatus: FirebaseConfigStatus,
+    backendHealthState: BackendHealthUiState,
+    billingUiState: PlayBillingUiState,
     memoriesCount: Int,
     notesCount: Int,
     chatCount: Int,
@@ -139,8 +157,13 @@ fun SettingsScreen(
     onSignInGoogle: () -> Unit,
     onSignOut: () -> Unit,
     onOpenMemoryVault: () -> Unit,
-    onToggleProPreview: (Boolean) -> Unit,
     onSelectResponseStyle: (ResponseStyle) -> Unit,
+    onSaveBackendUrl: (String) -> Unit,
+    onToggleBackendGateway: (Boolean) -> Unit,
+    onTestBackendConnection: () -> Unit,
+    onSyncBackendNow: () -> Unit,
+    onSubscribePro: (Activity) -> Unit,
+    onRestorePlayPurchases: () -> Unit,
     onUpdateAppShareUrl: (String) -> Unit,
     onShareAppUrl: (String) -> Unit,
     updateUiState: AppUpdateUiState,
@@ -153,6 +176,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val palette = LocalOmnixPalette.current
     val scope = rememberCoroutineScope()
     val isHindi = settings.language == AppLanguage.HINDI
@@ -160,6 +184,7 @@ fun SettingsScreen(
     var isExportingApk by remember { mutableStateOf(false) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
     var editableAppUrl by remember(settings.appShareUrl) { mutableStateOf(settings.appShareUrl) }
+    var editableBackendUrl by remember(settings.backendBaseUrl) { mutableStateOf(settings.backendBaseUrl) }
 
     val apkFile = remember(context) {
         val path = context.applicationInfo.publicSourceDir ?: context.applicationInfo.sourceDir
@@ -250,7 +275,7 @@ fun SettingsScreen(
                 )
             }
 
-            // 1. Google Account & Cloud Sync
+            // 1. Google Account, Cloud Sync & Firebase Config Diagnostics
             item {
                 GlowCard(
                     highlightGlow = currentUser != null,
@@ -370,10 +395,199 @@ fun SettingsScreen(
                             Text(strings.signInGoogleButton)
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    val firebaseHealthy = firebaseConfigStatus.missingItems.isEmpty()
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = (if (firebaseHealthy) EmeraldOnline else AmberWarning).copy(alpha = 0.12f),
+                        border = BorderStroke(
+                            1.dp,
+                            (if (firebaseHealthy) EmeraldOnline else AmberWarning).copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = strings.firebaseDiagTitle,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (firebaseHealthy) EmeraldOnline else AmberWarning
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            if (firebaseHealthy) {
+                                Text(
+                                    text = if (isHindi) {
+                                        "Firebase, Firestore डेटाबेस, Google Auth और App Check कॉन्फ़िगर हैं।"
+                                    } else {
+                                        "FirebaseApp, Firestore database, Google Auth OAuth client, and App Check are configured in this build."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary
+                                )
+                            } else {
+                                Text(
+                                    text = "Missing: ${firebaseConfigStatus.missingItems.joinToString(", ")}. Place real app/google-services.json and register release/debug SHA-1 in Firebase Console.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AmberWarning
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            // 2. Appearance (Light / Dark + Accent Palettes)
+            // 2. Companion FastAPI Backend Gateway
+            item {
+                val urlValidation = remember(editableBackendUrl) {
+                    BackendUrlValidator.normalizeAndValidate(editableBackendUrl)
+                }
+                GlowCard(
+                    highlightGlow = settings.useBackendGateway,
+                    modifier = Modifier.testTag("settings_backend_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.CloudQueue, contentDescription = null, tint = palette.primaryAccent)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = strings.backendSectionTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = palette.textPrimary
+                            )
+                        }
+                        if (backendHealthState is BackendHealthUiState.Healthy) {
+                            PlanBadge(text = "ONLINE", color = EmeraldOnline)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = strings.backendSectionDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = editableBackendUrl,
+                        onValueChange = {
+                            editableBackendUrl = it
+                            onSaveBackendUrl(it)
+                        },
+                        label = { Text(strings.backendUrlLabel) },
+                        placeholder = { Text("https://api.yourdomain.com") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = palette.primaryAccent,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_backend_url_input")
+                    )
+                    if (editableBackendUrl.isNotBlank() && urlValidation.isFailure) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = urlValidation.exceptionOrNull()?.message.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CrimsonError
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.backendGatewayToggleLabel,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = strings.backendGatewayToggleDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = settings.useBackendGateway,
+                            onCheckedChange = onToggleBackendGateway,
+                            colors = SwitchDefaults.colors(checkedTrackColor = EmeraldOnline),
+                            modifier = Modifier.testTag("settings_backend_gateway_switch")
+                        )
+                    }
+
+                    when (backendHealthState) {
+                        is BackendHealthUiState.Healthy -> {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Connected • Model: ${backendHealthState.info.aiModel} • AI key configured: ${backendHealthState.info.providerConfigured} • Play API ready: ${backendHealthState.info.playBillingConfigured}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldOnline
+                            )
+                        }
+                        is BackendHealthUiState.Error -> {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = backendHealthState.message,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CrimsonError
+                            )
+                        }
+                        else -> Unit
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onTestBackendConnection,
+                            enabled = backendHealthState !is BackendHealthUiState.Checking && editableBackendUrl.isNotBlank(),
+                            border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_backend_test_button")
+                        ) {
+                            Text(
+                                text = if (backendHealthState is BackendHealthUiState.Checking) "..." else strings.backendTestButton,
+                                color = palette.primaryAccent
+                            )
+                        }
+
+                        Button(
+                            onClick = onSyncBackendNow,
+                            enabled = currentUser != null && urlValidation.isSuccess,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.secondaryAccent,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_backend_sync_button")
+                        ) {
+                            Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.backendSyncButton, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            // 3. Appearance (Light / Dark + Accent Palettes)
             item {
                 GlowCard(modifier = Modifier.testTag("settings_theme_card")) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -453,7 +667,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Language & Network Mode
+            // 4. Language & Network Mode
             item {
                 GlowCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -530,7 +744,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Voice, TTS & Quick-Launch Notification
+            // 5. Voice, TTS & Quick-Launch Notification
             item {
                 GlowCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -659,11 +873,21 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. Privacy, Consent, Quota, Memory & Data Ownership
+            // 6. Privacy, Consent, Quota, Memory & Data Ownership
             item {
                 val todayIso = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
-                val usedToday = if (settings.dailyAiUsageDate == todayIso) settings.dailyAiUsageCount else 0
-                val dailyCap = if (settings.isProPreviewEnabled) PRO_DAILY_AI_LIMIT else FREE_DAILY_AI_LIMIT
+                val usedToday = if (settings.useBackendGateway) {
+                    settings.backendUsedToday
+                } else if (settings.dailyAiUsageDate == todayIso) {
+                    settings.dailyAiUsageCount
+                } else {
+                    0
+                }
+                val dailyCap = if (settings.useBackendGateway) {
+                    settings.backendDailyLimit.coerceAtLeast(1)
+                } else {
+                    FREE_DAILY_AI_LIMIT
+                }
                 val quotaFraction = (usedToday.toFloat() / dailyCap.toFloat()).coerceIn(0f, 1f)
 
                 GlowCard(modifier = Modifier.testTag("settings_privacy_card")) {
@@ -716,7 +940,7 @@ fun SettingsScreen(
                             color = palette.textSecondary
                         )
                         Text(
-                            text = "$usedToday / $dailyCap",
+                            text = "$usedToday / $dailyCap (${settings.verifiedTier.name})",
                             style = MaterialTheme.typography.labelLarge,
                             color = palette.primaryAccent
                         )
@@ -837,9 +1061,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. Free Plan Card
+            // 7. OMNIX Core (Free) + Response Style (All Free)
             item {
-                GlowCard(highlightGlow = !settings.isProPreviewEnabled) {
+                GlowCard(highlightGlow = settings.verifiedTier == SubscriptionTier.FREE) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -855,29 +1079,49 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     val freeFeatures = if (isHindi) {
                         listOf(
-                            "Gemini 4 Hydrogen लाइव AI चैट, इमेज व PDF विश्लेषण",
-                            "अंग्रेज़ी और हिंदी वॉइस इनपुट, वॉइस चयन व TTS",
-                            "ऑफ़लाइन कैलकुलेटर, यूनिट कन्वर्टर, नोट्स व ऐप लॉन्चर",
-                            "कॉल, SMS और WhatsApp से पहले स्पष्ट सुरक्षा पुष्टि"
+                            "Gemini लाइव AI चैट, इमेज व PDF विश्लेषण",
+                            "अंग्रेज़ी और हिंदी वॉइस इनपुट, मल्टी-वॉइस स्टाइल व TTS",
+                            "ऑफ़लाइन कैलकुलेटर, यूनिट कन्वर्टर, नोट्स, मेमोरी व ऐप लॉन्चर",
+                            "कस्टम AI उत्तर शैली (संक्षिप्त, संतुलित, विस्तृत)"
                         )
                     } else {
                         listOf(
-                            "Live Gemini 4 Hydrogen streaming chat, image & PDF analysis",
-                            "English & Hindi voice input, voice selection & TTS",
-                            "Offline calculator, unit converter, notes & app launcher",
-                            "Explicit confirmation gate before calls, SMS, or WhatsApp"
+                            "Live Gemini streaming chat, image & PDF analysis",
+                            "English & Hindi voice input, multiple voice styles & TTS",
+                            "Offline calculator, unit converter, notes, memory & app launcher",
+                            "Custom AI Response Styles (Concise, Balanced, Detailed)"
                         )
                     }
                     freeFeatures.forEach { feature ->
                         PlanFeatureRow(text = feature, tint = palette.primaryAccent)
                     }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(strings.responseStyleLabel, style = MaterialTheme.typography.labelLarge, color = palette.primaryAccent)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ResponseStyle.entries.forEach { style ->
+                            val label = if (isHindi) style.labelHi else style.labelEn
+                            FilterChip(
+                                selected = settings.responseStyle == style,
+                                onClick = { onSelectResponseStyle(style) },
+                                label = { Text(label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = palette.secondaryAccent.copy(alpha = 0.25f),
+                                    selectedLabelColor = palette.primaryAccent
+                                ),
+                                modifier = Modifier.testTag("settings_response_style_${style.name.lowercase()}")
+                            )
+                        }
+                    }
                 }
             }
 
-            // 7. Pro Plan Preview Card
+            // 8. OMNIX Pro — Authentic Google Play Billing + Server Verification
             item {
+                val isVerifiedPro = settings.verifiedTier == SubscriptionTier.PRO
                 GlowCard(
-                    highlightGlow = settings.isProPreviewEnabled,
+                    highlightGlow = isVerifiedPro,
                     modifier = Modifier.testTag("settings_premium_card")
                 ) {
                     Row(
@@ -890,67 +1134,112 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(strings.premiumPlanTitle, style = MaterialTheme.typography.titleLarge, color = GoldPremium)
                         }
-                        PlanBadge(text = strings.premiumPlanBadge, color = GoldPremium)
+                        PlanBadge(
+                            text = if (isVerifiedPro) "PRO VERIFIED" else strings.premiumPlanBadge,
+                            color = if (isVerifiedPro) EmeraldOnline else GoldPremium
+                        )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     val proFeatures = if (isHindi) {
                         listOf(
-                            "कस्टम AI उत्तर शैली (संक्षिप्त, संतुलित, विस्तृत)",
-                            "500/दिन विस्तारित क्लाउड AI कोटा प्रीव्यू",
-                            "पर्सनल मेमोरी और लगातार वॉइस संवाद मोड"
+                            "500/दिन सर्वर-सत्यापित क्लाउड AI कोटा",
+                            "Google Play बिलिंग और FastAPI सर्वर रसीद सत्यापन",
+                            "प्राथमिकता के साथ क्रॉस-डिवाइस मेमोरी बैकएंड सिंक"
                         )
                     } else {
                         listOf(
-                            "Custom AI response style (Concise, Balanced, Detailed)",
-                            "500/day expanded Cloud AI quota preview",
-                            "Deep personal memory context & continuous voice mode"
+                            "500/day server-enforced Cloud AI request quota",
+                            "Real Google Play Billing with FastAPI Developer API receipt verification",
+                            "Authenticated backend gateway profile & memory sync"
                         )
                     }
                     proFeatures.forEach { feature ->
                         PlanFeatureRow(text = feature, tint = GoldPremium)
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.proPreviewToggleLabel, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                            Text(strings.proPreviewDesc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    when (billingUiState) {
+                        is PlayBillingUiState.ProductReady -> {
+                            Text(
+                                text = "${billingUiState.productTitle} — ${billingUiState.formattedPrice}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = GoldPremium
+                            )
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Switch(
-                            checked = settings.isProPreviewEnabled,
-                            onCheckedChange = onToggleProPreview,
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = GoldPremium),
-                            modifier = Modifier.testTag("settings_pro_preview_switch")
-                        )
+                        is PlayBillingUiState.Unavailable -> {
+                            Text(
+                                text = billingUiState.reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AmberWarning
+                            )
+                        }
+                        is PlayBillingUiState.VerifyingOnServer -> {
+                            Text(
+                                text = if (isHindi) "सर्वर पर खरीद की पुष्टि हो रही है..." else "Verifying purchase on FastAPI backend...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.primaryAccent
+                            )
+                        }
+                        is PlayBillingUiState.Error -> {
+                            Text(
+                                text = billingUiState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CrimsonError
+                            )
+                        }
+                        else -> Unit
                     }
 
-                    if (settings.isProPreviewEnabled) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(strings.responseStyleLabel, style = MaterialTheme.typography.labelLarge, color = GoldPremium)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ResponseStyle.entries.forEach { style ->
-                                val label = if (isHindi) style.labelHi else style.labelEn
-                                FilterChip(
-                                    selected = settings.responseStyle == style,
-                                    onClick = { onSelectResponseStyle(style) },
-                                    label = { Text(label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = GoldPremium.copy(alpha = 0.22f),
-                                        selectedLabelColor = GoldPremium
-                                    )
-                                )
-                            }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (activity != null) onSubscribePro(activity)
+                            },
+                            enabled = activity != null && !isVerifiedPro &&
+                                billingUiState is PlayBillingUiState.ProductReady,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = GoldPremium,
+                                contentColor = Color(0xFF1A1400)
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_play_subscribe_button")
+                        ) {
+                            Text(
+                                text = if (isVerifiedPro) "Pro Active" else strings.playBillingSubscribeButton,
+                                maxLines = 1
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onRestorePlayPurchases,
+                            border = BorderStroke(1.dp, GoldPremium.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_play_restore_button")
+                        ) {
+                            Text(strings.playBillingRestoreButton, color = GoldPremium, maxLines = 1)
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = strings.playBillingNotice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
                 }
             }
 
-            // 8. Share App (URL)
+            // 9. Share App (URL)
             item {
                 GlowCard(
                     highlightGlow = true,
@@ -1087,7 +1376,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 9. App Updates (GitHub Releases)
+            // 10. App Updates (GitHub Releases)
             item {
                 val currentVersionBadge = if (BuildConfig.CI_BUILD_NUMBER > 0) {
                     "v${BuildConfig.VERSION_NAME}-b${BuildConfig.CI_BUILD_NUMBER}"
@@ -1210,7 +1499,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 10. App Package (APK) Export
+            // 11. App Package (APK) Export
             item {
                 GlowCard(modifier = Modifier.testTag("settings_apk_card")) {
                     Row(

@@ -286,7 +286,7 @@ class PhoneControlHelper(context: Context) {
         }
 
         fun detectCommand(prompt: String): PhoneAiCommand? {
-            val lower = prompt.trim().lowercase()
+            val lower = OfflineLocalEngine.stripWakePrefix(prompt).lowercase()
             if (lower.isBlank()) return null
 
             val isTurnOff = lower.contains("off") || lower.contains("band") || lower.contains("बंद") || lower.contains("disable")

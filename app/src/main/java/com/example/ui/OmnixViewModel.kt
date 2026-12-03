@@ -1,12 +1,18 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
+import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.auth.GoogleAuthHelper
 import com.example.auth.GoogleSignInResult
+import com.example.billing.PlayBillingManager
+import com.example.billing.PlayBillingUiState
 import com.example.core.AppLanguage
 import com.example.core.CurrencyRatesSnapshot
 import com.example.core.DeviceDiagnostics
@@ -33,14 +39,24 @@ import com.example.data.preferences.NetworkPreference
 import com.example.data.preferences.OmnixSettings
 import com.example.data.preferences.ResponseStyle
 import com.example.data.preferences.SettingsRepository
+import com.example.data.preferences.SubscriptionTier
+import com.example.data.preferences.VoiceStylePreset
 import com.example.data.repository.AiStudioTool
 import com.example.data.repository.AppReleaseInfo
 import com.example.data.repository.AppUpdateCheckResult
 import com.example.data.repository.AppUpdateRepository
+import com.example.data.repository.BackendHealthInfo
+import com.example.data.repository.BackendUrlValidator
 import com.example.data.repository.ChatRepository
+import com.example.data.repository.CloudMemoryItem
 import com.example.data.repository.CloudSyncRepository
+import com.example.data.repository.FirebaseConfigDiagnostics
+import com.example.data.repository.FirebaseConfigStatus
+import com.example.data.repository.MemoryConflictResolver
 import com.example.data.repository.MemoryRepository
 import com.example.data.repository.NotesRepository
+import com.example.data.repository.OmnixBackendClient
+import com.example.data.repository.RemoteMemorySnapshot
 import com.example.data.repository.StreamChunkResult
 import com.example.data.repository.WeatherRepository
 import com.example.data.repository.WeatherSnapshot
@@ -49,8 +65,12 @@ import com.example.notifications.IncomingCommBus
 import com.example.notifications.IncomingCommEvent
 import com.example.notifications.IncomingCommType
 import com.example.notifications.ReminderScheduler
+import com.example.voice.OmnixWakeWordBus
+import com.example.voice.OmnixWakeWordCapabilities
 import com.example.voice.VoiceController
 import com.example.voice.VoiceOption
+import com.example.voice.WakeWordCapabilityReport
+import com.example.voice.WakeWordRuntimeState
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -102,6 +122,13 @@ sealed interface AiStudioUiState {
     data class Error(val message: String) : AiStudioUiState
 }
 
+sealed interface BackendHealthUiState {
+    data object Idle : BackendHealthUiState
+    data object Checking : BackendHealthUiState
+    data class Healthy(val info: BackendHealthInfo) : BackendHealthUiState
+    data class Error(val message: String) : BackendHealthUiState
+}
+
 data class PendingSensitiveMemoryDraft(
     val title: String,
     val content: String,
@@ -117,11 +144,20 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
     private val memoryRepository = MemoryRepository(dao)
     private val chatRepository = ChatRepository(dao)
     private val cloudSyncRepository = CloudSyncRepository(application)
+    private val backendClient = OmnixBackendClient()
     private val appUpdateRepository = AppUpdateRepository(application)
     private val weatherRepository = WeatherRepository()
     private val networkMonitor = NetworkMonitor(application)
     private val voiceController = VoiceController(application)
     private val phoneControlHelper = PhoneControlHelper(application)
+
+    private val playBillingManager = PlayBillingManager(
+        context = application,
+        onPurchaseTokenReady = { productId, purchaseToken, onVerifiedAck ->
+            verifyPurchaseWithBackend(productId, purchaseToken, onVerifiedAck)
+        },
+        onBillingStatusMessage = { msg -> emitToast(msg) }
+    )
 
     val settings: StateFlow<OmnixSettings> = settingsRepository.settingsFlow
         .stateIn(
@@ -190,6 +226,23 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
     val isSpeaking: StateFlow<Boolean> = voiceController.isSpeaking
     val speakingMessageId: StateFlow<Long?> = voiceController.speakingMessageId
     val availableTtsVoices: StateFlow<List<VoiceOption>> = voiceController.availableVoices
+    val billingUiState: StateFlow<PlayBillingUiState> = playBillingManager.uiState
+    val wakeRuntimeState: StateFlow<WakeWordRuntimeState> = OmnixWakeWordBus.runtimeState
+
+    private val _wakeCapabilityReport = MutableStateFlow(OmnixWakeWordCapabilities.inspect(application))
+    val wakeCapabilityReport: StateFlow<WakeWordCapabilityReport> = _wakeCapabilityReport.asStateFlow()
+
+    private val _isBluetoothMicConnected = MutableStateFlow(voiceController.isBluetoothMicConnected())
+    val isBluetoothMicConnected: StateFlow<Boolean> = _isBluetoothMicConnected.asStateFlow()
+
+    private val _firebaseConfigStatus = MutableStateFlow(FirebaseConfigDiagnostics.inspect(application))
+    val firebaseConfigStatus: StateFlow<FirebaseConfigStatus> = _firebaseConfigStatus.asStateFlow()
+
+    private val _backendHealthState = MutableStateFlow<BackendHealthUiState>(BackendHealthUiState.Idle)
+    val backendHealthState: StateFlow<BackendHealthUiState> = _backendHealthState.asStateFlow()
+
+    private val _isSyncingMemories = MutableStateFlow(false)
+    val isSyncingMemories: StateFlow<Boolean> = _isSyncingMemories.asStateFlow()
 
     private val _ttsVolume = MutableStateFlow(1.0f)
     val ttsVolume: StateFlow<Float> = _ttsVolume.asStateFlow()
@@ -254,12 +307,15 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
     val chatSearchResults: StateFlow<List<ChatMessageEntity>> = _chatSearchResults.asStateFlow()
 
     private var activeGenerationJob: Job? = null
+    private var cloudMemoryObserverJob: Job? = null
 
     init {
         combine(settings, _ttsVolume) { current, vol ->
             voiceController.updateSettings(
                 language = current.language,
                 speechRate = current.ttsSpeechRate,
+                pitch = current.ttsPitch,
+                stylePreset = current.voiceStylePreset,
                 selectedVoiceName = current.selectedTtsVoiceName,
                 volume = vol
             )
@@ -270,6 +326,8 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
             )
         }.launchIn(viewModelScope)
 
+        playBillingManager.startConnection()
+
         viewModelScope.launch {
             val initialSettings = settingsRepository.settingsFlow.first()
             if (initialSettings.autoCheckUpdates && networkMonitor.refresh()) {
@@ -279,7 +337,31 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             _installedApps.value = PhoneDiagnosticsAndApps.loadLaunchableApps(getApplication())
+
+            val signedUser = _currentUser.value
+            if (signedUser != null) {
+                if (initialSettings.cloudMemorySyncEnabled) {
+                    startCloudMemoryObserver(signedUser.uid)
+                }
+                if (initialSettings.useBackendGateway && BackendUrlValidator.normalizeAndValidate(initialSettings.backendBaseUrl).isSuccess) {
+                    syncProfileAndEntitlements(quiet = true)
+                }
+            }
         }
+
+        OmnixWakeWordBus.detections
+            .onEach { detection ->
+                if (detection.trailingCommand.isNotBlank()) {
+                    sendChatMessage(
+                        rawPrompt = detection.trailingCommand,
+                        fromVoiceSession = true
+                    )
+                } else {
+                    _navigationEvent.emit(OmnixRoutes.VOICE)
+                    _continuousListenTrigger.emit(Unit)
+                }
+            }
+            .launchIn(viewModelScope)
 
         IncomingCommBus.newEventStream
             .onEach { event ->
@@ -342,6 +424,98 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepository.setSelectedTtsVoiceName(voiceName) }
     }
 
+    fun setTtsPitch(pitch: Float) {
+        viewModelScope.launch { settingsRepository.setTtsPitch(pitch) }
+    }
+
+    fun setVoiceStylePreset(style: VoiceStylePreset) {
+        viewModelScope.launch { settingsRepository.setVoiceStylePreset(style) }
+    }
+
+    fun previewVoice(voiceName: String = settings.value.selectedTtsVoiceName) {
+        voiceController.previewVoiceOption(
+            voiceName = voiceName,
+            language = settings.value.language
+        ) { unavailableMsg -> emitToast(unavailableMsg) }
+    }
+
+    fun setWakePhrase(phrase: String) {
+        viewModelScope.launch {
+            settingsRepository.setWakePhrase(phrase)
+            if (settings.value.handsFreeWakeWordEnabled &&
+                wakeRuntimeState.value == WakeWordRuntimeState.ACTIVE_ON_DEVICE
+            ) {
+                OmnixWakeWordCapabilities.startForegroundWakeService(
+                    getApplication(),
+                    phrase,
+                    settings.value.language
+                )
+            }
+        }
+    }
+
+    fun setHandsFreeWakeWordEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            _wakeCapabilityReport.value = OmnixWakeWordCapabilities.inspect(getApplication())
+            if (enabled) {
+                val result = OmnixWakeWordCapabilities.startForegroundWakeService(
+                    context = getApplication(),
+                    wakePhrase = settings.value.wakePhrase,
+                    language = settings.value.language
+                )
+                if (result == WakeWordRuntimeState.ACTIVE_ON_DEVICE) {
+                    settingsRepository.setHandsFreeWakeWordEnabled(true)
+                    emitToast(
+                        if (settings.value.language == AppLanguage.HINDI) {
+                            "ऑन-डिवाइस वेक वर्ड (${settings.value.wakePhrase}) सक्रिय हो गया।"
+                        } else {
+                            "On-device wake listener (${settings.value.wakePhrase}) started."
+                        }
+                    )
+                } else {
+                    settingsRepository.setHandsFreeWakeWordEnabled(false)
+                    val errMsg = when (result) {
+                        WakeWordRuntimeState.UNAVAILABLE_NO_MIC_PERMISSION ->
+                            stringsFor(settings.value.language).micPermissionDenied
+                        WakeWordRuntimeState.UNAVAILABLE_NO_OFFLINE_ENGINE ->
+                            if (settings.value.language == AppLanguage.HINDI) {
+                                "इस डिवाइस पर Android 12+ ऑफ़लाइन स्पीच पैक उपलब्ध नहीं है।"
+                            } else {
+                                "On-device offline speech engine is unavailable on this device (requires Android 12+ offline speech pack)."
+                            }
+                        else ->
+                            if (settings.value.language == AppLanguage.HINDI) {
+                                "वेक-वर्ड सेवा शुरू नहीं हो सकी।"
+                            } else {
+                                "Unable to start foreground wake-word listener."
+                            }
+                    }
+                    emitToast(errMsg)
+                }
+            } else {
+                OmnixWakeWordCapabilities.stopForegroundWakeService(getApplication())
+                settingsRepository.setHandsFreeWakeWordEnabled(false)
+            }
+        }
+    }
+
+    fun openBatteryOptimizationSettings() {
+        val ctx = getApplication<Application>()
+        val candidates = listOf(
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+        )
+        for (intent in candidates) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(intent)
+                return
+            } catch (_: Exception) {
+            }
+        }
+        PhoneDiagnosticsAndApps.openAppPermissionsSettings(ctx)
+    }
+
     fun setTtsVolume(volume: Float) {
         _ttsVolume.value = volume.coerceIn(0f, 1f)
     }
@@ -353,11 +527,13 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
     fun setCloudMemorySyncEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setCloudMemorySyncEnabled(enabled)
-            if (enabled) {
-                val uid = _currentUser.value?.uid
-                if (uid != null) {
-                    syncLocalMemoriesToCloud(uid)
-                }
+            val uid = _currentUser.value?.uid
+            if (enabled && uid != null) {
+                startCloudMemoryObserver(uid)
+                syncAllMemoriesNow()
+            } else if (!enabled) {
+                cloudMemoryObserverJob?.cancel()
+                cloudMemoryObserverJob = null
             }
         }
     }
@@ -367,7 +543,159 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setUserPersonaNote(note: String) {
-        viewModelScope.launch { settingsRepository.setUserPersonaNote(note) }
+        viewModelScope.launch {
+            settingsRepository.setUserPersonaNote(note)
+            if (settings.value.useBackendGateway && _currentUser.value != null) {
+                syncProfileAndEntitlements(quiet = true)
+            }
+        }
+    }
+
+    fun setBackendBaseUrl(url: String) {
+        viewModelScope.launch {
+            settingsRepository.setBackendBaseUrl(url)
+            _backendHealthState.value = BackendHealthUiState.Idle
+        }
+    }
+
+    fun setUseBackendGateway(enabled: Boolean) {
+        viewModelScope.launch {
+            if (enabled) {
+                val validated = BackendUrlValidator.normalizeAndValidate(settings.value.backendBaseUrl)
+                if (validated.isFailure) {
+                    emitToast(validated.exceptionOrNull()?.message ?: "Enter a valid HTTPS backend URL first.")
+                    settingsRepository.setUseBackendGateway(false)
+                    return@launch
+                }
+            }
+            settingsRepository.setUseBackendGateway(enabled)
+        }
+    }
+
+    fun testBackendConnection() {
+        val rawUrl = settings.value.backendBaseUrl
+        viewModelScope.launch {
+            _backendHealthState.value = BackendHealthUiState.Checking
+            backendClient.checkHealth(rawUrl)
+                .onSuccess { info ->
+                    _backendHealthState.value = BackendHealthUiState.Healthy(info)
+                    emitToast("Backend connected (${info.aiModel}).")
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Unable to connect to backend."
+                    _backendHealthState.value = BackendHealthUiState.Error(msg)
+                    emitToast(msg)
+                }
+        }
+    }
+
+    fun syncProfileAndEntitlements(quiet: Boolean = false) {
+        viewModelScope.launch {
+            val current = settings.value
+            val urlCheck = BackendUrlValidator.normalizeAndValidate(current.backendBaseUrl)
+            if (urlCheck.isFailure) {
+                if (!quiet) emitToast(urlCheck.exceptionOrNull()?.message ?: "Backend URL required.")
+                return@launch
+            }
+            val token = backendClient.getFirebaseIdToken()
+            if (token.isNullOrBlank()) {
+                if (!quiet) {
+                    emitToast(
+                        if (current.language == AppLanguage.HINDI) {
+                            "बैकएंड सिंक करने के लिए पहले Google से साइन इन करें।"
+                        } else {
+                            "Sign in with Google to authenticate with your FastAPI backend."
+                        }
+                    )
+                }
+                return@launch
+            }
+            val userName = _currentUser.value?.displayName ?: "OMNIX User"
+            backendClient.syncProfile(
+                rawBaseUrl = current.backendBaseUrl,
+                idToken = token,
+                displayName = userName,
+                language = current.language,
+                personaNote = current.userPersonaNote
+            )
+            backendClient.fetchEntitlements(current.backendBaseUrl, token)
+                .onSuccess { ent ->
+                    settingsRepository.updateVerifiedEntitlement(
+                        tier = SubscriptionTier.fromCode(ent.tier),
+                        dailyLimit = ent.dailyLimit,
+                        usedToday = ent.usedToday
+                    )
+                    if (!quiet) {
+                        emitToast("Synced profile & quota (${ent.tier.uppercase()}: ${ent.usedToday}/${ent.dailyLimit}).")
+                    }
+                }
+                .onFailure { err ->
+                    if (!quiet) emitToast(err.localizedMessage ?: "Backend sync failed.")
+                }
+            syncAllMemoriesNow()
+        }
+    }
+
+    fun launchProSubscription(activity: Activity) {
+        val urlCheck = BackendUrlValidator.normalizeAndValidate(settings.value.backendBaseUrl)
+        if (urlCheck.isFailure || _currentUser.value == null) {
+            emitToast(
+                if (settings.value.language == AppLanguage.HINDI) {
+                    "Pro खरीद सत्यापन के लिए Google साइन-इन और HTTPS FastAPI बैकएंड आवश्यक है।"
+                } else {
+                    "Connect your HTTPS FastAPI backend and sign in with Google before purchasing Pro so receipts can be verified securely."
+                }
+            )
+            return
+        }
+        playBillingManager.launchSubscriptionPurchase(activity)
+    }
+
+    fun restorePlayPurchases() {
+        playBillingManager.restorePurchases()
+    }
+
+    private fun verifyPurchaseWithBackend(
+        productId: String,
+        purchaseToken: String,
+        onVerifiedAck: () -> Unit
+    ) {
+        viewModelScope.launch {
+            val current = settings.value
+            val token = backendClient.getFirebaseIdToken()
+            if (token.isNullOrBlank() || BackendUrlValidator.normalizeAndValidate(current.backendBaseUrl).isFailure) {
+                val msg = "Backend URL or Google sign-in missing — cannot verify Play purchase."
+                playBillingManager.markVerificationFinished(false, msg)
+                settingsRepository.resetEntitlementToFree()
+                emitToast(msg)
+                return@launch
+            }
+            backendClient.verifyPlayPurchase(
+                rawBaseUrl = current.backendBaseUrl,
+                idToken = token,
+                productId = productId,
+                purchaseToken = purchaseToken
+            ).onSuccess { res ->
+                if (res.verified) {
+                    onVerifiedAck()
+                    settingsRepository.updateVerifiedEntitlement(
+                        tier = SubscriptionTier.fromCode(res.entitlements.tier),
+                        dailyLimit = res.entitlements.dailyLimit,
+                        usedToday = res.entitlements.usedToday
+                    )
+                    playBillingManager.markVerificationFinished(true)
+                    emitToast("OMNIX Pro verified & unlocked!")
+                } else {
+                    settingsRepository.resetEntitlementToFree()
+                    playBillingManager.markVerificationFinished(false, "Subscription state: ${res.purchaseState}")
+                }
+            }.onFailure { err ->
+                settingsRepository.resetEntitlementToFree()
+                val msg = err.localizedMessage ?: "Purchase verification failed."
+                playBillingManager.markVerificationFinished(false, msg)
+                emitToast(msg)
+            }
+        }
     }
 
     fun setAppShareUrl(url: String) {
@@ -431,10 +759,6 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepository.setConfirmSensitiveActions(enabled) }
     }
 
-    fun setProPreviewEnabled(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setProPreviewEnabled(enabled) }
-    }
-
     fun setResponseStyle(style: ResponseStyle) {
         viewModelScope.launch { settingsRepository.setResponseStyle(style) }
     }
@@ -491,16 +815,23 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
             language = settings.value.language
         )
         if (settings.value.cloudMemorySyncEnabled) {
-            syncLocalMemoriesToCloud(user.uid)
+            startCloudMemoryObserver(user.uid)
+            syncAllMemoriesNow()
+        }
+        if (settings.value.useBackendGateway && BackendUrlValidator.normalizeAndValidate(settings.value.backendBaseUrl).isSuccess) {
+            syncProfileAndEntitlements(quiet = true)
         }
     }
 
     fun signOut(context: Context) {
         viewModelScope.launch {
             _isAuthBusy.value = true
+            cloudMemoryObserverJob?.cancel()
+            cloudMemoryObserverJob = null
             GoogleAuthHelper.signOut(context)
             _currentUser.value = null
             settingsRepository.setCloudMemorySyncEnabled(false)
+            settingsRepository.resetEntitlementToFree()
             _isAuthBusy.value = false
             _toastEvent.emit(
                 if (settings.value.language == AppLanguage.HINDI) "साइन आउट हो गया।" else "Signed out."
@@ -508,18 +839,115 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun syncLocalMemoriesToCloud(uid: String) {
-        val list = memoryRepository.getMemoriesSnapshot()
-        for (mem in list) {
+    private fun startCloudMemoryObserver(uid: String) {
+        cloudMemoryObserverJob?.cancel()
+        cloudMemoryObserverJob = viewModelScope.launch {
+            cloudSyncRepository.observeCloudMemories(uid).collect { remoteItems ->
+                if (!settings.value.cloudMemorySyncEnabled) return@collect
+                reconcileRemoteFirestoreMemories(uid, remoteItems)
+            }
+        }
+    }
+
+    private suspend fun reconcileRemoteFirestoreMemories(uid: String, remoteItems: List<CloudMemoryItem>) {
+        val localList = memoryRepository.getMemoriesSnapshot()
+        val remoteSnapshots = remoteItems.map { item ->
+            RemoteMemorySnapshot(
+                remoteId = item.docId,
+                category = item.category,
+                title = item.title,
+                content = item.content,
+                isPinned = item.pinned,
+                isSensitive = item.sensitive,
+                createdAtMillis = item.createdAt?.toDate()?.time ?: 0L,
+                updatedAtMillis = item.updatedAt?.toDate()?.time ?: 0L
+            )
+        }
+        val plan = MemoryConflictResolver.reconcile(localList, remoteSnapshots)
+        plan.toInsertLocally.forEach { memoryRepository.insertFromSync(it) }
+        plan.toUpdateLocally.forEach { memoryRepository.updateFromSyncPreservingTimestamp(it) }
+        plan.toPushToRemote.forEach { mem ->
             if (!mem.isSensitive) {
-                val res = cloudSyncRepository.upsertCloudMemory(uid, mem)
-                res.onSuccess { docId ->
+                cloudSyncRepository.upsertCloudMemory(uid, mem).onSuccess { docId ->
                     if (!mem.syncToCloud || mem.cloudDocId != docId) {
-                        memoryRepository.updateMemory(mem.copy(syncToCloud = true, cloudDocId = docId))
+                        memoryRepository.updateFromSyncPreservingTimestamp(
+                            mem.copy(syncToCloud = true, cloudDocId = docId)
+                        )
                     }
                 }
             }
         }
+    }
+
+    fun syncAllMemoriesNow() {
+        val uid = _currentUser.value?.uid
+        val current = settings.value
+        viewModelScope.launch {
+            if (_isSyncingMemories.value) return@launch
+            _isSyncingMemories.value = true
+            try {
+                // 1. Push/Reconcile with Firestore when Cloud Sync enabled
+                if (uid != null && current.cloudMemorySyncEnabled) {
+                    val localList = memoryRepository.getMemoriesSnapshot()
+                    for (mem in localList) {
+                        if (!mem.isSensitive) {
+                            cloudSyncRepository.upsertCloudMemory(uid, mem).onSuccess { docId ->
+                                if (!mem.syncToCloud || mem.cloudDocId != docId) {
+                                    memoryRepository.updateFromSyncPreservingTimestamp(
+                                        mem.copy(syncToCloud = true, cloudDocId = docId)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Reconcile with FastAPI Backend when Gateway enabled
+                val validBackend = current.useBackendGateway &&
+                    BackendUrlValidator.normalizeAndValidate(current.backendBaseUrl).isSuccess
+                if (uid != null && validBackend) {
+                    val token = backendClient.getFirebaseIdToken()
+                    if (!token.isNullOrBlank()) {
+                        val remoteBackend = backendClient.listMemories(current.backendBaseUrl, token)
+                            .getOrNull().orEmpty()
+                        val snapshots = remoteBackend.map { dto ->
+                            RemoteMemorySnapshot(
+                                remoteId = dto.id,
+                                category = dto.category,
+                                title = dto.title,
+                                content = dto.content,
+                                isPinned = dto.pinned,
+                                isSensitive = dto.sensitive,
+                                createdAtMillis = dto.createdAtMs,
+                                updatedAtMillis = dto.updatedAtMs
+                            )
+                        }
+                        val localList = memoryRepository.getMemoriesSnapshot()
+                        val plan = MemoryConflictResolver.reconcile(localList, snapshots)
+                        plan.toInsertLocally.forEach { memoryRepository.insertFromSync(it) }
+                        plan.toUpdateLocally.forEach { memoryRepository.updateFromSyncPreservingTimestamp(it) }
+                        plan.toPushToRemote.forEach { mem ->
+                            if (!mem.isSensitive) {
+                                val backendId = mem.cloudDocId.ifBlank { "mem_${mem.id}" }
+                                backendClient.upsertMemory(current.backendBaseUrl, token, mem, backendId)
+                                    .onSuccess { dto ->
+                                        memoryRepository.updateFromSyncPreservingTimestamp(
+                                            mem.copy(syncToCloud = true, cloudDocId = dto.id)
+                                        )
+                                    }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                _isSyncingMemories.value = false
+            }
+        }
+    }
+
+    private fun isDeviceKeyguardLocked(): Boolean {
+        val km = getApplication<Application>().getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        return km?.isKeyguardLocked == true
     }
 
     fun sendChatMessage(
@@ -551,10 +979,50 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
 
-            // 2. Offline Local Engine (Navigation, Math, Time, Diagnostics, Notes/Reminders, App Launcher)
+            // 2. Offline Local Engine (Language switch, Voice UI, Navigation, Weather, Math, Time, Diagnostics, Notes/Reminders, App Launcher)
             val currentDiag = PhoneDiagnosticsAndApps.readDiagnostics(getApplication())
             _diagnostics.value = currentDiag
             when (val localIntent = OfflineLocalEngine.matchLocalIntent(prompt, currentSettings.language, currentDiag)) {
+                is OfflineActionIntent.SwitchLanguage -> {
+                    setLanguage(localIntent.language)
+                    saveLocalPairAndOptionallySpeak(displayUserText, localIntent.replyText, fromVoiceSession)
+                    return
+                }
+                OfflineActionIntent.OpenVoiceSettings -> {
+                    val msg = if (currentSettings.language == AppLanguage.HINDI) {
+                        "वॉइस सेटिंग्स खोली गई हैं — यहाँ से आप आवाज़, स्टाइल और पिच बदल सकते हैं।"
+                    } else {
+                        "Opened Voice Controls so you can switch voice style, pitch, or wake phrase."
+                    }
+                    saveLocalPairAndOptionallySpeak(displayUserText, msg, fromVoiceSession)
+                    viewModelScope.launch { _navigationEvent.emit(OmnixRoutes.VOICE) }
+                    return
+                }
+                OfflineActionIntent.PauseVoiceSession -> {
+                    voiceController.stopListening()
+                    voiceController.stopSpeaking()
+                    if (currentSettings.handsFreeWakeWordEnabled) {
+                        setHandsFreeWakeWordEnabled(false)
+                    }
+                    val msg = if (currentSettings.language == AppLanguage.HINDI) {
+                        "वॉइस सुनना रोक दिया गया है।"
+                    } else {
+                        "Voice listening paused."
+                    }
+                    saveLocalPairAndOptionallySpeak(displayUserText, msg, fromVoiceSession = false)
+                    return
+                }
+                is OfflineActionIntent.FetchWeather -> {
+                    val msg = if (currentSettings.language == AppLanguage.HINDI) {
+                        "${localIntent.cityQuery} का मौसम लाइफ हब में देखा जा रहा है।"
+                    } else {
+                        "Checking weather for ${localIntent.cityQuery} in Life Hub."
+                    }
+                    saveLocalPairAndOptionallySpeak(displayUserText, msg, fromVoiceSession)
+                    viewModelScope.launch { _navigationEvent.emit(OmnixRoutes.HUB) }
+                    fetchWeather(localIntent.cityQuery)
+                    return
+                }
                 is OfflineActionIntent.OpenScreen -> {
                     saveLocalPairAndOptionallySpeak(displayUserText, localIntent.replyText, fromVoiceSession)
                     viewModelScope.launch { _navigationEvent.emit(localIntent.route) }
@@ -595,11 +1063,21 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
                 null -> Unit
             }
 
-            // 3. Call / Message confirmation gate
+            // 3. Call / Message confirmation gate + lock-screen safety guard
             val detectedAction = SensitiveActionHelper.detectActionFromPrompt(prompt)
             if (detectedAction != null) {
-                val reply = if (currentSettings.confirmSensitiveActions || detectedAction.phoneNumber.isBlank()) {
+                val locked = isDeviceKeyguardLocked()
+                val reply = if (locked || currentSettings.confirmSensitiveActions || detectedAction.phoneNumber.isBlank()) {
                     _pendingSensitiveAction.value = detectedAction
+                    if (locked) {
+                        emitToast(
+                            if (currentSettings.language == AppLanguage.HINDI) {
+                                "कॉल या मैसेज की पुष्टि के लिए फ़ोन अनलॉक करें।"
+                            } else {
+                                "Device is locked. Unlock phone and explicitly confirm to place calls or messages."
+                            }
+                        )
+                    }
                     if (currentSettings.language == AppLanguage.HINDI) {
                         "कृपया आगे बढ़ने से पहले स्क्रीन पर दिखाए गए संवाद में इस कार्रवाई की पुष्टि करें।"
                     } else {
@@ -674,11 +1152,50 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
+            // Route text chat through authenticated FastAPI Backend if explicitly enabled
+            val shouldUseBackend = currentSettings.useBackendGateway &&
+                BackendUrlValidator.normalizeAndValidate(currentSettings.backendBaseUrl).isSuccess
+            if (shouldUseBackend) {
+                val idToken = backendClient.getFirebaseIdToken()
+                if (idToken.isNullOrBlank()) {
+                    val authErr = if (currentSettings.language == AppLanguage.HINDI) {
+                        "FastAPI बैकएंड प्रमाणीकरण के लिए कृपया Google से साइन इन करें।"
+                    } else {
+                        "Sign in with Google to use your authenticated FastAPI backend gateway."
+                    }
+                    _chatStreamState.value = ChatStreamState.Error(authErr, prompt)
+                    return@launch
+                }
+                val backendRes = backendClient.sendChat(
+                    rawBaseUrl = currentSettings.backendBaseUrl,
+                    idToken = idToken,
+                    prompt = prompt,
+                    language = currentSettings.language,
+                    includeMemories = true
+                )
+                backendRes.onSuccess { chatResp ->
+                    settingsRepository.updateVerifiedEntitlement(
+                        tier = SubscriptionTier.fromCode(chatResp.entitlements.tier),
+                        dailyLimit = chatResp.entitlements.dailyLimit,
+                        usedToday = chatResp.entitlements.usedToday
+                    )
+                    val savedId = chatRepository.saveMessage("model", chatResp.reply, currentSettings.language)
+                    _chatStreamState.value = ChatStreamState.Idle
+                    speakReplyIfNeeded(chatResp.reply, savedId, fromVoiceSession)
+                }.onFailure { err ->
+                    _chatStreamState.value = ChatStreamState.Error(
+                        err.localizedMessage ?: "FastAPI backend request failed.",
+                        prompt
+                    )
+                }
+                return@launch
+            }
+
+            // Direct Firebase AI Logic streaming path
             chatRepository.streamAssistantReply(
                 userPrompt = prompt,
                 language = currentSettings.language,
                 responseStyle = currentSettings.responseStyle,
-                proPreviewEnabled = currentSettings.isProPreviewEnabled,
                 memories = savedMemories,
                 userPersonaNote = currentSettings.userPersonaNote
             ).collect { result ->
@@ -846,19 +1363,9 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
                 isPinned = isPinned,
                 isSensitive = isSensitive
             )
-            val uid = _currentUser.value?.uid
-            if (uid != null && settings.value.cloudMemorySyncEnabled && !isSensitive) {
-                val created = UserMemoryEntity(
-                    id = id,
-                    category = category.name,
-                    title = title,
-                    content = content,
-                    isPinned = isPinned,
-                    isSensitive = false
-                )
-                cloudSyncRepository.upsertCloudMemory(uid, created).onSuccess { docId ->
-                    memoryRepository.updateMemory(created.copy(syncToCloud = true, cloudDocId = docId))
-                }
+            val created = memoryRepository.getMemoriesSnapshot().firstOrNull { it.id == id }
+            if (created != null && !isSensitive) {
+                pushMemoryToConfiguredRemotes(created)
             }
             emitToast(
                 if (settings.value.language == AppLanguage.HINDI) "मेमोरी सेव हो गई।" else "Memory saved."
@@ -868,10 +1375,31 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateMemoryItem(memory: UserMemoryEntity) {
         viewModelScope.launch {
-            memoryRepository.updateMemory(memory)
-            val uid = _currentUser.value?.uid
-            if (uid != null && settings.value.cloudMemorySyncEnabled && !memory.isSensitive) {
-                cloudSyncRepository.upsertCloudMemory(uid, memory)
+            val updated = memory.copy(updatedAtMillis = System.currentTimeMillis())
+            memoryRepository.updateFromSyncPreservingTimestamp(updated)
+            if (!updated.isSensitive) {
+                pushMemoryToConfiguredRemotes(updated)
+            }
+        }
+    }
+
+    private suspend fun pushMemoryToConfiguredRemotes(memory: UserMemoryEntity) {
+        val current = settings.value
+        val uid = _currentUser.value?.uid ?: return
+        if (current.cloudMemorySyncEnabled) {
+            cloudSyncRepository.upsertCloudMemory(uid, memory).onSuccess { docId ->
+                if (!memory.syncToCloud || memory.cloudDocId != docId) {
+                    memoryRepository.updateFromSyncPreservingTimestamp(
+                        memory.copy(syncToCloud = true, cloudDocId = docId)
+                    )
+                }
+            }
+        }
+        if (current.useBackendGateway && BackendUrlValidator.normalizeAndValidate(current.backendBaseUrl).isSuccess) {
+            val token = backendClient.getFirebaseIdToken()
+            if (!token.isNullOrBlank()) {
+                val backendId = memory.cloudDocId.ifBlank { "mem_${memory.id}" }
+                backendClient.upsertMemory(current.backendBaseUrl, token, memory, backendId)
             }
         }
     }
@@ -884,8 +1412,15 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             memoryRepository.deleteMemory(memory.id)
             val uid = _currentUser.value?.uid
+            val current = settings.value
             if (uid != null && memory.cloudDocId.isNotBlank()) {
                 cloudSyncRepository.deleteCloudMemory(uid, memory.cloudDocId)
+                if (current.useBackendGateway && BackendUrlValidator.normalizeAndValidate(current.backendBaseUrl).isSuccess) {
+                    val token = backendClient.getFirebaseIdToken()
+                    if (!token.isNullOrBlank()) {
+                        backendClient.deleteMemory(current.backendBaseUrl, token, memory.cloudDocId)
+                    }
+                }
             }
         }
     }
@@ -895,9 +1430,19 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
             val existing = memoryRepository.getMemoriesSnapshot()
             memoryRepository.clearAllMemories()
             val uid = _currentUser.value?.uid
+            val current = settings.value
+            val token = if (uid != null && current.useBackendGateway &&
+                BackendUrlValidator.normalizeAndValidate(current.backendBaseUrl).isSuccess
+            ) {
+                backendClient.getFirebaseIdToken()
+            } else null
+
             if (uid != null) {
-                existing.filter { it.cloudDocId.isNotBlank() }.forEach {
-                    cloudSyncRepository.deleteCloudMemory(uid, it.cloudDocId)
+                existing.filter { it.cloudDocId.isNotBlank() }.forEach { mem ->
+                    cloudSyncRepository.deleteCloudMemory(uid, mem.cloudDocId)
+                    if (!token.isNullOrBlank()) {
+                        backendClient.deleteMemory(current.backendBaseUrl, token, mem.cloudDocId)
+                    }
                 }
             }
             emitToast(
@@ -1056,6 +1601,9 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
             IncomingCommBus.isNotificationListenerEnabled(getApplication())
         phoneControlHelper.refreshState()
         _diagnostics.value = PhoneDiagnosticsAndApps.readDiagnostics(getApplication())
+        _wakeCapabilityReport.value = OmnixWakeWordCapabilities.inspect(getApplication())
+        _isBluetoothMicConnected.value = voiceController.isBluetoothMicConnected()
+        _firebaseConfigStatus.value = FirebaseConfigDiagnostics.inspect(getApplication())
     }
 
     fun refreshInstalledApps() {
@@ -1176,7 +1724,7 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestCallNumber(phoneNumber: String) {
         val clean = phoneNumber.trim()
-        if (settings.value.confirmSensitiveActions || clean.isEmpty()) {
+        if (isDeviceKeyguardLocked() || settings.value.confirmSensitiveActions || clean.isEmpty()) {
             requestSensitiveAction(PendingSensitiveAction(type = SensitiveActionType.CALL, phoneNumber = clean))
         } else {
             SensitiveActionHelper.launchDialer(getApplication(), clean)
@@ -1191,7 +1739,7 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
         val cleanPhone = phoneNumber.trim()
         val cleanBody = messageBody.trim()
         val type = if (viaWhatsApp) SensitiveActionType.WHATSAPP else SensitiveActionType.MESSAGE
-        if (settings.value.confirmSensitiveActions || cleanPhone.isEmpty()) {
+        if (isDeviceKeyguardLocked() || settings.value.confirmSensitiveActions || cleanPhone.isEmpty()) {
             requestSensitiveAction(
                 PendingSensitiveAction(type = type, phoneNumber = cleanPhone, messageBody = cleanBody)
             )
@@ -1339,6 +1887,8 @@ class OmnixViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        cloudMemoryObserverJob?.cancel()
+        playBillingManager.release()
         voiceController.release()
         phoneControlHelper.release()
         networkMonitor.unregister()

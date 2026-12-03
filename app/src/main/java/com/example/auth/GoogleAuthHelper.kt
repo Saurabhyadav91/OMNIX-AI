@@ -8,7 +8,6 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -46,7 +45,7 @@ object GoogleAuthHelper {
         val auth = FirebaseAuth.getInstance()
         auth.currentUser?.let { return it }
 
-        val webClientId = activityContext.getString(R.string.default_web_client_id)
+        val webClientId = readWebClientId(activityContext)
         if (webClientId.isBlank()) return null
 
         val credentialManager = CredentialManager.create(activityContext)
@@ -83,9 +82,9 @@ object GoogleAuthHelper {
         if (FirebaseApp.getApps(activityContext).isEmpty()) {
             return GoogleSignInResult.Error("Firebase is not configured in this APK build.")
         }
-        val webClientId = activityContext.getString(R.string.default_web_client_id)
+        val webClientId = readWebClientId(activityContext)
         if (webClientId.isBlank()) {
-            return GoogleSignInResult.Error("Google Sign-In client ID is missing.")
+            return GoogleSignInResult.Error("Google Sign-In client ID is missing. Add app/google-services.json to enable cloud sign-in.")
         }
 
         val auth = FirebaseAuth.getInstance()
@@ -135,6 +134,15 @@ object GoogleAuthHelper {
             } catch (e: Exception) {
                 Log.w(TAG, "CredentialManager clearCredentialState error", e)
             }
+        }
+    }
+
+    private fun readWebClientId(context: Context): String {
+        return try {
+            val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+            if (resId != 0) context.getString(resId).trim() else ""
+        } catch (_: Exception) {
+            ""
         }
     }
 }

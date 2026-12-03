@@ -19,7 +19,7 @@ data class PendingSensitiveAction(
 object SensitiveActionHelper {
 
     fun detectActionFromPrompt(prompt: String): PendingSensitiveAction? {
-        val trimmed = prompt.trim()
+        val trimmed = OfflineLocalEngine.stripWakePrefix(prompt)
         val lower = trimmed.lowercase()
 
         if (lower.startsWith("how ") || lower.startsWith("what ") || lower.startsWith("why ") ||
@@ -41,9 +41,13 @@ object SensitiveActionHelper {
                 )
             }
             lower.startsWith("whatsapp ") || lower.contains("send whatsapp") ||
+                lower.contains("prepare a whatsapp") || lower.contains("prepare whatsapp") ||
                 lower.contains("whatsapp message") || lower.contains("व्हाट्सएप") -> {
                 val body = trimmed
-                    .replaceFirst(Regex("""^(send\s+whatsapp|whatsapp\s+message|whatsapp)\s*""", RegexOption.IGNORE_CASE), "")
+                    .replaceFirst(
+                        Regex("""^(prepare\s+a?\s*whatsapp(\s+message)?|send\s+whatsapp(\s+message)?|whatsapp\s+message|whatsapp)\s*""", RegexOption.IGNORE_CASE),
+                        ""
+                    )
                     .replace(foundPhone, "")
                     .trim()
                 PendingSensitiveAction(

@@ -40,6 +40,14 @@ class MemoryRepository(private val dao: OmnixDao) {
         dao.updateMemory(memory.copy(updatedAtMillis = System.currentTimeMillis()))
     }
 
+    suspend fun insertFromSync(memory: UserMemoryEntity): Long {
+        return dao.insertMemory(memory)
+    }
+
+    suspend fun updateFromSyncPreservingTimestamp(memory: UserMemoryEntity) {
+        dao.updateMemory(memory)
+    }
+
     suspend fun deleteMemory(id: Long) {
         dao.deleteMemoryById(id)
     }

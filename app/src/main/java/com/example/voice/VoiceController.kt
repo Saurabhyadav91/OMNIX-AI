@@ -2,6 +2,9 @@ package com.example.voice
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -10,8 +13,10 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Log
 import com.example.core.AppLanguage
+import com.example.data.preferences.VoiceStylePreset
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,6 +27,9 @@ private const val TAG = "VoiceController"
 data class VoiceOption(
     val name: String,
     val localeTag: String,
+    val languageCode: String,
+    val genderHint: String,
+    val isCloudVoice: Boolean,
     val label: String
 )
 
@@ -39,6 +47,8 @@ class VoiceController(context: Context) {
 
     private var currentLanguage: AppLanguage = AppLanguage.ENGLISH
     private var currentSpeechRate: Float = 1.0f
+    private var currentPitch: Float = 1.0f
+    private var currentStylePreset: VoiceStylePreset = VoiceStylePreset.NATURAL
     private var currentSelectedVoiceName: String = ""
     private var currentVolume: Float = 1.0f
 
@@ -115,27 +125,57 @@ class VoiceController(context: Context) {
         }
     }
 
+    private fun inferGenderHint(voice: Voice): String {
+        val raw = (voice.name + " " + voice.features.orEmpty().joinToString(" ")).lowercase()
+        return when {
+            raw.contains("female") || raw.contains("-sfg") || raw.contains("-tpf") ||
+                raw.contains("-inf-") || raw.contains("-eng-f") || raw.contains("wavenet-c") ||
+                raw.contains("wavenet-e") || raw.contains("-iob") -> "Female"
+            raw.contains("male") || raw.contains("-iom") || raw.contains("-tpm") ||
+                raw.contains("-inm-") || raw.contains("-eng-m") || raw.contains("wavenet-b") ||
+                raw.contains("wavenet-d") -> "Male"
+            else -> "Neutral"
+        }
+    }
+
     private fun refreshAvailableVoices() {
         val engine = tts ?: return
         try {
-            val voices = engine.voices.orEmpty()
-                .filter { v ->
-                    val lang = v.locale?.language.orEmpty().lowercase()
-                    lang == "en" || lang == "hi"
-                }
-                .sortedWith(compareBy({ it.locale?.toLanguageTag().orEmpty() }, { it.name }))
-                .take(16)
+            val allVoices = engine.voices.orEmpty()
+                .sortedWith(
+                    compareBy<Voice>(
+                        {
+                            when (it.locale?.language?.lowercase()) {
+                                "hi" -> 0
+                                "en" -> 1
+                                else -> 2
+                            }
+                        },
+                        { it.locale?.toLanguageTag().orEmpty() },
+                        { it.name }
+                    )
+                )
+                .take(28)
                 .mapIndexed { idx, v ->
                     val tag = v.locale?.toLanguageTag().orEmpty()
-                    val langLabel = if (v.locale?.language == "hi") "हिन्दी" else "EN"
+                    val langCode = v.locale?.language.orEmpty().lowercase()
+                    val langLabel = when (langCode) {
+                        "hi" -> "हिन्दी"
+                        "en" -> "EN"
+                        else -> v.locale?.displayLanguage?.ifBlank { langCode.uppercase() } ?: "SYS"
+                    }
+                    val gender = inferGenderHint(v)
                     val quality = if (v.isNetworkConnectionRequired) "Cloud" else "Local"
                     VoiceOption(
                         name = v.name,
                         localeTag = tag,
-                        label = "$langLabel ($tag) #${idx + 1} • $quality"
+                        languageCode = langCode,
+                        genderHint = gender,
+                        isCloudVoice = v.isNetworkConnectionRequired,
+                        label = "$langLabel ($tag) • $gender #${idx + 1} • $quality"
                     )
                 }
-            _availableVoices.value = voices
+            _availableVoices.value = allVoices
         } catch (_: Exception) {
         }
     }
@@ -143,11 +183,15 @@ class VoiceController(context: Context) {
     fun updateSettings(
         language: AppLanguage,
         speechRate: Float,
+        pitch: Float = currentPitch,
+        stylePreset: VoiceStylePreset = currentStylePreset,
         selectedVoiceName: String = currentSelectedVoiceName,
         volume: Float = currentVolume
     ) {
         currentLanguage = language
-        currentSpeechRate = speechRate
+        currentSpeechRate = speechRate.coerceIn(0.6f, 1.6f)
+        currentPitch = pitch.coerceIn(0.7f, 1.4f)
+        currentStylePreset = stylePreset
         currentSelectedVoiceName = selectedVoiceName
         currentVolume = volume.coerceIn(0f, 1f)
         applyTtsConfig()
@@ -159,7 +203,17 @@ class VoiceController(context: Context) {
         try {
             val customVoice = if (currentSelectedVoiceName.isNotBlank()) {
                 engine.voices?.firstOrNull { it.name == currentSelectedVoiceName }
-            } else null
+            } else {
+                val hint = currentStylePreset.preferFemaleHint
+                if (hint != null) {
+                    val targetLang = currentLanguage.code
+                    engine.voices?.firstOrNull { v ->
+                        v.locale?.language.equals(targetLang, ignoreCase = true) &&
+                            !v.isNetworkConnectionRequired &&
+                            inferGenderHint(v) == (if (hint) "Female" else "Male")
+                    }
+                } else null
+            }
 
             if (customVoice != null) {
                 engine.voice = customVoice
@@ -169,14 +223,45 @@ class VoiceController(context: Context) {
                     engine.setLanguage(AppLanguage.ENGLISH.ttsLocale)
                 }
             }
-            engine.setSpeechRate(currentSpeechRate)
+            val effectiveRate = (currentSpeechRate * currentStylePreset.rateMultiplier).coerceIn(0.6f, 1.8f)
+            val effectivePitch = (currentPitch * currentStylePreset.pitchMultiplier).coerceIn(0.65f, 1.55f)
+            engine.setSpeechRate(effectiveRate)
+            engine.setPitch(effectivePitch)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to apply TTS config", e)
         }
     }
 
+    fun previewVoiceOption(
+        voiceName: String,
+        language: AppLanguage,
+        onUnavailable: ((String) -> Unit)? = null
+    ) {
+        currentSelectedVoiceName = voiceName
+        applyTtsConfig()
+        val sample = if (language == AppLanguage.HINDI) {
+            "नमस्ते, मैं OMNIX हूँ। आपकी चुनी हुई आवाज़ सक्रिय है।"
+        } else {
+            "Hello, I am OMNIX. This voice style is ready for hands-free assistance."
+        }
+        speak(sample, messageId = -2L, onUnavailable = onUnavailable)
+    }
+
     fun isSpeechRecognitionAvailable(): Boolean {
         return SpeechRecognizer.isRecognitionAvailable(appContext)
+    }
+
+    fun isBluetoothMicConnected(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        return try {
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+            am.getDevices(AudioManager.GET_DEVICES_INPUTS).any { dev ->
+                dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun startListening(

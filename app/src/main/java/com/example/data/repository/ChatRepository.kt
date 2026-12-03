@@ -136,7 +136,6 @@ class ChatRepository(private val dao: OmnixDao) {
         userPrompt: String,
         language: AppLanguage,
         responseStyle: ResponseStyle,
-        proPreviewEnabled: Boolean,
         memories: List<UserMemoryEntity> = emptyList(),
         userPersonaNote: String = ""
     ): Flow<StreamChunkResult> = flow {
@@ -148,12 +147,12 @@ class ChatRepository(private val dao: OmnixDao) {
 
             val sanitizedHistory = buildAlternatingHistory(pastMessages).takeLast(12)
 
-            val styleInstruction = when {
-                proPreviewEnabled && responseStyle == ResponseStyle.DETAILED ->
+            val styleInstruction = when (responseStyle) {
+                ResponseStyle.DETAILED ->
                     "Provide a thorough, structured, high-clarity response with actionable steps."
-                proPreviewEnabled && responseStyle == ResponseStyle.CONCISE ->
+                ResponseStyle.CONCISE ->
                     "Keep the answer crisp, concise, and direct in 2-4 sentences or short bullets."
-                else ->
+                ResponseStyle.BALANCED ->
                     "Provide a well-balanced, clear, and practical response."
             }
 

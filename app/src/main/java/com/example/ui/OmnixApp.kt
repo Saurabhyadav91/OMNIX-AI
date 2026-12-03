@@ -113,7 +113,9 @@ private data class NavDestinationItem(
 @Composable
 fun OmnixRoot(
     launchRoute: String? = null,
+    launchVoicePrompt: String? = null,
     onConsumedLaunchRoute: () -> Unit = {},
+    onConsumedLaunchVoicePrompt: () -> Unit = {},
     viewModel: OmnixViewModel = viewModel()
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -124,7 +126,9 @@ fun OmnixRoot(
         OmnixApp(
             viewModel = viewModel,
             launchRoute = launchRoute,
-            onConsumedLaunchRoute = onConsumedLaunchRoute
+            launchVoicePrompt = launchVoicePrompt,
+            onConsumedLaunchRoute = onConsumedLaunchRoute,
+            onConsumedLaunchVoicePrompt = onConsumedLaunchVoicePrompt
         )
     }
 }
@@ -162,7 +166,9 @@ private fun openExternalUrl(
 fun OmnixApp(
     viewModel: OmnixViewModel,
     launchRoute: String? = null,
-    onConsumedLaunchRoute: () -> Unit = {}
+    launchVoicePrompt: String? = null,
+    onConsumedLaunchRoute: () -> Unit = {},
+    onConsumedLaunchVoicePrompt: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val palette = LocalOmnixPalette.current
@@ -186,6 +192,9 @@ fun OmnixApp(
     val speakingMessageId by viewModel.speakingMessageId.collectAsStateWithLifecycle()
     val availableTtsVoices by viewModel.availableTtsVoices.collectAsStateWithLifecycle()
     val ttsVolume by viewModel.ttsVolume.collectAsStateWithLifecycle()
+    val wakeRuntimeState by viewModel.wakeRuntimeState.collectAsStateWithLifecycle()
+    val wakeCapabilityReport by viewModel.wakeCapabilityReport.collectAsStateWithLifecycle()
+    val isBluetoothMicConnected by viewModel.isBluetoothMicConnected.collectAsStateWithLifecycle()
 
     val pendingSensitiveAction by viewModel.pendingSensitiveAction.collectAsStateWithLifecycle()
     val pendingSensitiveMemory by viewModel.pendingSensitiveMemory.collectAsStateWithLifecycle()
@@ -197,6 +206,9 @@ fun OmnixApp(
 
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val isAuthBusy by viewModel.isAuthBusy.collectAsStateWithLifecycle()
+    val firebaseConfigStatus by viewModel.firebaseConfigStatus.collectAsStateWithLifecycle()
+    val backendHealthState by viewModel.backendHealthState.collectAsStateWithLifecycle()
+    val billingUiState by viewModel.billingUiState.collectAsStateWithLifecycle()
     val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
     val diagnostics by viewModel.diagnostics.collectAsStateWithLifecycle()
     val weatherState by viewModel.weatherState.collectAsStateWithLifecycle()
@@ -258,6 +270,17 @@ fun OmnixApp(
         if (!launchRoute.isNullOrBlank() && settings.hasCompletedOnboarding) {
             navigateToRoute(launchRoute)
             onConsumedLaunchRoute()
+        }
+    }
+
+    LaunchedEffect(launchVoicePrompt, settings.hasCompletedOnboarding) {
+        if (!launchVoicePrompt.isNullOrBlank() && settings.hasCompletedOnboarding) {
+            navigateToRoute(OmnixRoutes.VOICE)
+            viewModel.sendChatMessage(
+                rawPrompt = launchVoicePrompt,
+                fromVoiceSession = true
+            )
+            onConsumedLaunchVoicePrompt()
         }
     }
 
@@ -530,15 +553,28 @@ fun OmnixApp(
                                     streamState = streamState,
                                     continuousMode = settings.continuousVoiceMode,
                                     speechRate = settings.ttsSpeechRate,
+                                    ttsPitch = settings.ttsPitch,
                                     ttsVolume = ttsVolume,
+                                    voiceStylePreset = settings.voiceStylePreset,
                                     selectedVoiceName = settings.selectedTtsVoiceName,
                                     availableVoices = availableTtsVoices,
+                                    wakeWordEnabled = settings.handsFreeWakeWordEnabled,
+                                    wakePhrase = settings.wakePhrase,
+                                    wakeRuntimeState = wakeRuntimeState,
+                                    wakeCapabilityReport = wakeCapabilityReport,
+                                    isBluetoothMicConnected = isBluetoothMicConnected,
                                     lastReply = lastModelReply,
                                     continuousTrigger = viewModel.continuousListenTrigger,
                                     onToggleContinuousMode = viewModel::setContinuousVoiceMode,
                                     onSpeechRateChange = viewModel::setTtsSpeechRate,
+                                    onPitchChange = viewModel::setTtsPitch,
                                     onVolumeChange = viewModel::setTtsVolume,
+                                    onSelectVoiceStyle = viewModel::setVoiceStylePreset,
                                     onSelectVoice = viewModel::setSelectedTtsVoiceName,
+                                    onPreviewVoice = viewModel::previewVoice,
+                                    onToggleWakeWord = viewModel::setHandsFreeWakeWordEnabled,
+                                    onSelectWakePhrase = viewModel::setWakePhrase,
+                                    onOpenBatterySettings = viewModel::openBatteryOptimizationSettings,
                                     onStartVoiceInput = viewModel::startVoiceInput,
                                     onStopVoiceInput = viewModel::stopVoiceInput,
                                     onStopSpeaking = viewModel::stopSpeaking,
@@ -624,6 +660,8 @@ fun OmnixApp(
                                     language = settings.language,
                                     memories = memories,
                                     personaNote = settings.userPersonaNote,
+                                    cloudSyncEnabled = settings.cloudMemorySyncEnabled,
+                                    isSignedIn = currentUser != null,
                                     chatSearchResults = chatSearchResults,
                                     onBack = { navController.popBackStack() },
                                     onSavePersonaNote = viewModel::setUserPersonaNote,
@@ -632,7 +670,9 @@ fun OmnixApp(
                                     onTogglePin = viewModel::toggleMemoryPinned,
                                     onDeleteMemory = viewModel::deleteMemoryItem,
                                     onClearAllMemories = viewModel::clearAllMemories,
-                                    onSearchChatHistory = viewModel::searchChatHistory
+                                    onSyncNow = viewModel::syncAllMemoriesNow,
+                                    onSearchChatHistory = viewModel::searchChatHistory,
+                                    onShowToast = viewModel::emitToast
                                 )
                             }
 
@@ -642,6 +682,9 @@ fun OmnixApp(
                                     settings = settings,
                                     currentUser = currentUser,
                                     isAuthBusy = isAuthBusy,
+                                    firebaseConfigStatus = firebaseConfigStatus,
+                                    backendHealthState = backendHealthState,
+                                    billingUiState = billingUiState,
                                     memoriesCount = memories.size,
                                     notesCount = allNotesAndReminders.size,
                                     chatCount = messages.size,
@@ -658,8 +701,13 @@ fun OmnixApp(
                                     onSignInGoogle = { viewModel.signInWithGoogle(context) },
                                     onSignOut = { viewModel.signOut(context) },
                                     onOpenMemoryVault = { navigateToRoute(OmnixRoutes.MEMORY) },
-                                    onToggleProPreview = viewModel::setProPreviewEnabled,
                                     onSelectResponseStyle = viewModel::setResponseStyle,
+                                    onSaveBackendUrl = viewModel::setBackendBaseUrl,
+                                    onToggleBackendGateway = viewModel::setUseBackendGateway,
+                                    onTestBackendConnection = viewModel::testBackendConnection,
+                                    onSyncBackendNow = { viewModel.syncProfileAndEntitlements(quiet = false) },
+                                    onSubscribePro = viewModel::launchProSubscription,
+                                    onRestorePlayPurchases = viewModel::restorePlayPurchases,
                                     onUpdateAppShareUrl = viewModel::setAppShareUrl,
                                     onShareAppUrl = { urlToShare ->
                                         launchAppUrlShareSheet(

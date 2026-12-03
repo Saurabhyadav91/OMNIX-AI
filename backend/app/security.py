@@ -29,8 +29,8 @@ def verify_bearer_token(auth_header: Optional[str], settings: BackendSettings) -
     if not token:
         raise AuthVerificationError("Empty bearer token")
 
-    # 1. Verify HMAC-signed dev token if configured (exact format uid.exp_epoch.hex_sig)
-    if settings.dev_bearer_secret:
+    # 1. Verify HMAC-signed dev token ONLY in non-production environments (exact format uid.exp_epoch.hex_sig)
+    if settings.dev_bearer_secret and settings.env.lower() != "production":
         parts = token.split(".")
         if len(parts) == 3 and parts[1].isdigit():
             uid, exp_str, sig_hex = parts

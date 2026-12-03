@@ -16,6 +16,7 @@ import com.example.ui.OmnixRoot
 class MainActivity : ComponentActivity() {
 
     private var launchRouteState by mutableStateOf<String?>(null)
+    private var launchVoicePromptState by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -24,6 +25,7 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         ReminderScheduler.ensureNotificationChannel(this)
         launchRouteState = intent?.getStringExtra(EXTRA_OMNIX_ROUTE)
+        launchVoicePromptState = intent?.getStringExtra(EXTRA_VOICE_PROMPT)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
@@ -39,7 +41,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             OmnixRoot(
                 launchRoute = launchRouteState,
-                onConsumedLaunchRoute = { launchRouteState = null }
+                launchVoicePrompt = launchVoicePromptState,
+                onConsumedLaunchRoute = { launchRouteState = null },
+                onConsumedLaunchVoicePrompt = { launchVoicePromptState = null }
             )
         }
     }
@@ -52,9 +56,14 @@ class MainActivity : ComponentActivity() {
         if (!requested.isNullOrBlank()) {
             launchRouteState = requested
         }
+        val voicePrompt = intent.getStringExtra(EXTRA_VOICE_PROMPT)
+        if (!voicePrompt.isNullOrBlank()) {
+            launchVoicePromptState = voicePrompt
+        }
     }
 
     companion object {
         const val EXTRA_OMNIX_ROUTE = "omnix_route"
+        const val EXTRA_VOICE_PROMPT = "omnix_voice_prompt"
     }
 }

@@ -17,6 +17,9 @@ class BackendSettings:
     rate_limit_per_min: int
     free_daily_quota: int
     pro_daily_quota: int
+    play_package_name: str = "com.aistudio.omnix.qzxvkp"
+    play_pro_product_id: str = "omnix_pro_monthly"
+    play_service_account_json: str = ""
 
     @classmethod
     def from_env(cls) -> "BackendSettings":
@@ -33,8 +36,11 @@ class BackendSettings:
             dev_bearer_secret=os.getenv("OMNIX_DEV_BEARER_SECRET", "").strip(),
             ai_provider=os.getenv("OMNIX_AI_PROVIDER", "gemini").strip().lower(),
             ai_api_key=os.getenv("OMNIX_AI_API_KEY", "").strip(),
-            ai_model=os.getenv("OMNIX_AI_MODEL", "gemini-3.8-flash").strip(),
+            ai_model=os.getenv("OMNIX_AI_MODEL", "gemini-4-hydrogen").strip(),
             rate_limit_per_min=max(1, int(os.getenv("OMNIX_RATE_LIMIT_PER_MIN", "30"))),
             free_daily_quota=max(1, int(os.getenv("OMNIX_FREE_DAILY_QUOTA", "30"))),
             pro_daily_quota=max(1, int(os.getenv("OMNIX_PRO_DAILY_QUOTA", "500"))),
+            play_package_name=os.getenv("OMNIX_PLAY_PACKAGE_NAME", "com.aistudio.omnix.qzxvkp").strip(),
+            play_pro_product_id=os.getenv("OMNIX_PLAY_PRO_PRODUCT_ID", "omnix_pro_monthly").strip(),
+            play_service_account_json=os.getenv("OMNIX_PLAY_SERVICE_ACCOUNT_JSON", "").strip(),
         )
