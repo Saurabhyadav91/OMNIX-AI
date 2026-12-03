@@ -44,6 +44,58 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserMemory": {
+      "title": "UserMemory",
+      "description": "User-approved personal memory synced to the user's private Firestore subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the memory owner."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["PREFERENCE", "PERSONAL", "INSTRUCTION", "CONTEXT"],
+          "description": "Memory category enum name."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short memory title (1 to 120 characters)."
+        },
+        "content": {
+          "type": "string",
+          "description": "Memory body text (up to 2000 characters)."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether this memory is pinned into high-priority AI context."
+        },
+        "sensitive": {
+          "type": "boolean",
+          "description": "Whether the memory was flagged as sensitive."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "category",
+        "title",
+        "content",
+        "pinned",
+        "sensitive",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -52,6 +104,12 @@
         "$ref": "#/entities/UserProfile"
       },
       "description": "Per-user private profile documents gated strictly to the authenticated owner."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": {
+        "$ref": "#/entities/UserMemory"
+      },
+      "description": "Per-user private personal memories subcollection gated strictly to the authenticated owner."
     }
   }
 }

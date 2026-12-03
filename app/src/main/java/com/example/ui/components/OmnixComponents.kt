@@ -122,12 +122,14 @@ fun OmnixBrandHeader(
     strings: OmnixStrings,
     onToggleLanguage: () -> Unit,
     onShareApp: () -> Unit,
+    onOpenSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val palette = com.example.ui.theme.LocalOmnixPalette.current
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -137,11 +139,11 @@ fun OmnixBrandHeader(
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
                     .border(
                         width = 1.5.dp,
-                        brush = Brush.linearGradient(listOf(ElectricCyan, ElectricBlue)),
+                        brush = Brush.linearGradient(listOf(palette.primaryAccent, palette.secondaryAccent)),
                         shape = CircleShape
                     )
             ) {
@@ -161,7 +163,7 @@ fun OmnixBrandHeader(
                             letterSpacing = 3.sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = IceWhite
+                        color = palette.textPrimary
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     ConnectivityStatusDot(isOnline = isOnline)
@@ -169,7 +171,7 @@ fun OmnixBrandHeader(
                 Text(
                     text = strings.tagline,
                     style = MaterialTheme.typography.labelSmall,
-                    color = ElectricCyan.copy(alpha = 0.9f),
+                    color = palette.primaryAccent.copy(alpha = 0.9f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -181,47 +183,67 @@ fun OmnixBrandHeader(
         IconButton(
             onClick = onShareApp,
             modifier = Modifier
-                .size(44.dp)
+                .size(42.dp)
                 .clip(CircleShape)
-                .background(ElevatedNavyCard)
-                .border(1.dp, GlassBorderBlue, CircleShape)
+                .background(palette.elevatedCard)
+                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
                 .testTag("header_share_app_button")
         ) {
             Icon(
                 imageVector = Icons.Filled.Share,
                 contentDescription = stringResource(id = R.string.cd_share_app),
-                tint = ElectricCyan,
-                modifier = Modifier.size(19.dp)
+                tint = palette.primaryAccent,
+                modifier = Modifier.size(18.dp)
             )
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
+        if (onOpenSettings != null) {
+            Spacer(modifier = Modifier.width(6.dp))
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(palette.elevatedCard)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                    .testTag("header_settings_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Shield,
+                    contentDescription = strings.navSettings,
+                    tint = palette.primaryAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(6.dp))
 
         Surface(
             onClick = onToggleLanguage,
             shape = RoundedCornerShape(50),
-            color = ElevatedNavyCard,
-            border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.6f)),
+            color = palette.elevatedCard,
+            border = BorderStroke(1.dp, palette.secondaryAccent.copy(alpha = 0.6f)),
             modifier = Modifier.testTag("language_toggle_pill")
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "EN",
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (language == AppLanguage.ENGLISH) ElectricCyan else MutedSlateBlue
+                    color = if (language == AppLanguage.ENGLISH) palette.primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = " / ",
+                    text = "/",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MutedSlateBlue
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
                     text = "हिन्दी",
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (language == AppLanguage.HINDI) ElectricCyan else MutedSlateBlue
+                    color = if (language == AppLanguage.HINDI) palette.primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -282,10 +304,15 @@ fun GlowCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val palette = com.example.ui.theme.LocalOmnixPalette.current
     val borderBrush = if (highlightGlow) {
-        Brush.linearGradient(listOf(ElectricCyan, ElectricBlue, ElectricCyan.copy(alpha = 0.5f)))
+        Brush.linearGradient(
+            listOf(palette.primaryAccent, palette.secondaryAccent, palette.primaryAccent.copy(alpha = 0.5f))
+        )
     } else {
-        Brush.linearGradient(listOf(GlassBorderBlue, ElectricBlue.copy(alpha = 0.45f)))
+        Brush.linearGradient(
+            listOf(MaterialTheme.colorScheme.outline, palette.secondaryAccent.copy(alpha = 0.4f))
+        )
     }
 
     val baseModifier = modifier
@@ -293,8 +320,8 @@ fun GlowCard(
         .background(
             Brush.verticalGradient(
                 listOf(
-                    ElevatedNavyCard.copy(alpha = 0.92f),
-                    CyberNavySurface.copy(alpha = 0.95f)
+                    palette.elevatedCard.copy(alpha = 0.94f),
+                    palette.surfaceCard.copy(alpha = 0.96f)
                 )
             )
         )
@@ -316,6 +343,7 @@ fun NeuralPulseOrb(
     size: Dp = 84.dp,
     modifier: Modifier = Modifier
 ) {
+    val palette = com.example.ui.theme.LocalOmnixPalette.current
     val infiniteTransition = rememberInfiniteTransition(label = "neural_orb")
     val pulse by infiniteTransition.animateFloat(
         initialValue = 0.88f,
@@ -348,8 +376,8 @@ fun NeuralPulseOrb(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            ElectricCyan.copy(alpha = if (isActive) 0.45f else 0.25f),
-                            ElectricBlue.copy(alpha = 0.12f),
+                            palette.primaryAccent.copy(alpha = if (isActive) 0.45f else 0.25f),
+                            palette.secondaryAccent.copy(alpha = 0.12f),
                             Color.Transparent
                         ),
                         center = center,
@@ -361,7 +389,7 @@ fun NeuralPulseOrb(
 
                 drawArc(
                     brush = Brush.sweepGradient(
-                        listOf(ElectricCyan, ElectricBlue, Color.Transparent, ElectricCyan)
+                        listOf(palette.primaryAccent, palette.secondaryAccent, Color.Transparent, palette.primaryAccent)
                     ),
                     startAngle = rotation,
                     sweepAngle = 220f,
@@ -370,7 +398,7 @@ fun NeuralPulseOrb(
                 )
 
                 drawArc(
-                    color = ElectricBlue.copy(alpha = 0.45f),
+                    color = palette.secondaryAccent.copy(alpha = 0.45f),
                     startAngle = -rotation * 0.7f,
                     sweepAngle = 140f,
                     useCenter = false,
@@ -382,7 +410,7 @@ fun NeuralPulseOrb(
         Canvas(modifier = Modifier.size(size * 0.56f)) {
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(ElectricCyan, ElectricBlue, DeepCobalt)
+                    colors = listOf(palette.primaryAccent, palette.secondaryAccent, DeepCobalt)
                 )
             )
         }
@@ -391,6 +419,7 @@ fun NeuralPulseOrb(
 
 @Composable
 fun TypingIndicatorDots(modifier: Modifier = Modifier) {
+    val palette = com.example.ui.theme.LocalOmnixPalette.current
     val transition = rememberInfiniteTransition(label = "typing_dots")
     val dot1 by transition.animateFloat(
         initialValue = 0.3f,
@@ -421,7 +450,7 @@ fun TypingIndicatorDots(modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .size((7 + alpha * 2).dp)
                     .clip(CircleShape)
-                    .background(ElectricCyan.copy(alpha = alpha))
+                    .background(palette.primaryAccent.copy(alpha = alpha))
             )
         }
     }
@@ -434,29 +463,31 @@ fun SensitiveActionConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: (phoneNumber: String, messageBody: String) -> Unit
 ) {
+    val palette = com.example.ui.theme.LocalOmnixPalette.current
     var phone by remember(action) { mutableStateOf(action.phoneNumber) }
     var body by remember(action) { mutableStateOf(action.messageBody) }
     val isCall = action.type == SensitiveActionType.CALL
+    val isWhatsApp = action.type == SensitiveActionType.WHATSAPP
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CyberNavySurface,
-        titleContentColor = IceWhite,
-        textContentColor = MistBlue,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
         shape = RoundedCornerShape(24.dp),
         icon = {
             Box(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(ElectricBlue.copy(alpha = 0.2f))
-                    .border(1.dp, ElectricCyan.copy(alpha = 0.6f), CircleShape),
+                    .background(palette.secondaryAccent.copy(alpha = 0.2f))
+                    .border(1.dp, palette.primaryAccent.copy(alpha = 0.6f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (isCall) Icons.Filled.Call else Icons.Filled.Shield,
                     contentDescription = null,
-                    tint = ElectricCyan
+                    tint = palette.primaryAccent
                 )
             }
         },
@@ -471,7 +502,7 @@ fun SensitiveActionConfirmDialog(
                 Text(
                     text = strings.sensitiveActionWarning,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MistBlue
+                    color = palette.textSecondary
                 )
                 OutlinedTextField(
                     value = phone,
@@ -480,12 +511,12 @@ fun SensitiveActionConfirmDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ElectricCyan,
-                        unfocusedBorderColor = GlassBorderBlue,
-                        focusedTextColor = IceWhite,
-                        unfocusedTextColor = IceWhite,
-                        focusedLabelColor = ElectricCyan,
-                        unfocusedLabelColor = MutedSlateBlue
+                        focusedBorderColor = palette.primaryAccent,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedLabelColor = palette.primaryAccent,
+                        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -499,12 +530,12 @@ fun SensitiveActionConfirmDialog(
                         minLines = 2,
                         maxLines = 4,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricCyan,
-                            unfocusedBorderColor = GlassBorderBlue,
-                            focusedTextColor = IceWhite,
-                            unfocusedTextColor = IceWhite,
-                            focusedLabelColor = ElectricCyan,
-                            unfocusedLabelColor = MutedSlateBlue
+                            focusedBorderColor = palette.primaryAccent,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            focusedLabelColor = palette.primaryAccent,
+                            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -517,8 +548,8 @@ fun SensitiveActionConfirmDialog(
             Button(
                 onClick = { onConfirm(phone, body) },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ElectricBlue,
-                    contentColor = IceWhite
+                    containerColor = if (isWhatsApp) EmeraldOnline else palette.secondaryAccent,
+                    contentColor = if (isWhatsApp) DeepSpaceNavy else Color.White
                 ),
                 modifier = Modifier.testTag("sensitive_action_confirm_button")
             ) {
@@ -528,16 +559,22 @@ fun SensitiveActionConfirmDialog(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (isCall) strings.openDialer else strings.openMessaging)
+                Text(
+                    when {
+                        isCall -> strings.openDialer
+                        isWhatsApp -> strings.openWhatsAppLabel
+                        else -> strings.openMessaging
+                    }
+                )
             }
         },
         dismissButton = {
             OutlinedButton(
                 onClick = onDismiss,
-                border = BorderStroke(1.dp, GlassBorderBlue),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier.testTag("sensitive_action_cancel_button")
             ) {
-                Text(strings.cancel, color = MistBlue)
+                Text(strings.cancel, color = palette.textSecondary)
             }
         }
     )
@@ -603,11 +640,13 @@ fun CreateNoteReminderDialog(
         else -> strings.createNoteTitle
     }
 
+    val palette = com.example.ui.theme.LocalOmnixPalette.current
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CyberNavySurface,
-        titleContentColor = IceWhite,
-        textContentColor = MistBlue,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
         shape = RoundedCornerShape(24.dp),
         title = {
             Row(
@@ -622,7 +661,7 @@ fun CreateNoteReminderDialog(
                     Icon(
                         imageVector = if (isReminder) Icons.Filled.NotificationsActive else Icons.Outlined.EditNote,
                         contentDescription = null,
-                        tint = ElectricCyan
+                        tint = palette.primaryAccent
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -631,7 +670,7 @@ fun CreateNoteReminderDialog(
                     )
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = strings.cancel, tint = MutedSlateBlue)
+                    Icon(Icons.Filled.Close, contentDescription = strings.cancel, tint = palette.textSecondary)
                 }
             }
         },
@@ -646,8 +685,8 @@ fun CreateNoteReminderDialog(
                         onClick = { isReminder = false },
                         label = { Text(strings.filterNotes) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ElectricBlue.copy(alpha = 0.25f),
-                            selectedLabelColor = ElectricCyan
+                            selectedContainerColor = palette.secondaryAccent.copy(alpha = 0.25f),
+                            selectedLabelColor = palette.primaryAccent
                         )
                     )
                     FilterChip(
@@ -660,8 +699,8 @@ fun CreateNoteReminderDialog(
                         },
                         label = { Text(strings.filterReminders) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ElectricBlue.copy(alpha = 0.25f),
-                            selectedLabelColor = ElectricCyan
+                            selectedContainerColor = palette.secondaryAccent.copy(alpha = 0.25f),
+                            selectedLabelColor = palette.primaryAccent
                         )
                     )
                 }
@@ -672,12 +711,12 @@ fun CreateNoteReminderDialog(
                     label = { Text(strings.titleLabel) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ElectricCyan,
-                        unfocusedBorderColor = GlassBorderBlue,
-                        focusedTextColor = IceWhite,
-                        unfocusedTextColor = IceWhite,
-                        focusedLabelColor = ElectricCyan,
-                        unfocusedLabelColor = MutedSlateBlue
+                        focusedBorderColor = palette.primaryAccent,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedLabelColor = palette.primaryAccent,
+                        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -691,12 +730,12 @@ fun CreateNoteReminderDialog(
                     minLines = 3,
                     maxLines = 5,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ElectricCyan,
-                        unfocusedBorderColor = GlassBorderBlue,
-                        focusedTextColor = IceWhite,
-                        unfocusedTextColor = IceWhite,
-                        focusedLabelColor = ElectricCyan,
-                        unfocusedLabelColor = MutedSlateBlue
+                        focusedBorderColor = palette.primaryAccent,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedLabelColor = palette.primaryAccent,
+                        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -706,7 +745,7 @@ fun CreateNoteReminderDialog(
                 Text(
                     text = strings.priorityLabel,
                     style = MaterialTheme.typography.labelLarge,
-                    color = MistBlue
+                    color = palette.textSecondary
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ItemPriority.entries.forEach { itemPriority ->
@@ -716,8 +755,8 @@ fun CreateNoteReminderDialog(
                             onClick = { priority = itemPriority },
                             label = { Text(label) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ElectricBlue.copy(alpha = 0.28f),
-                                selectedLabelColor = ElectricCyan
+                                selectedContainerColor = palette.secondaryAccent.copy(alpha = 0.28f),
+                                selectedLabelColor = palette.primaryAccent
                             )
                         )
                     }
@@ -732,12 +771,12 @@ fun CreateNoteReminderDialog(
                         Text(
                             text = strings.reminderTimeLabel,
                             style = MaterialTheme.typography.labelLarge,
-                            color = MistBlue
+                            color = palette.textSecondary
                         )
                         Text(
                             text = formattedTime,
                             style = MaterialTheme.typography.labelMedium,
-                            color = ElectricCyan
+                            color = palette.primaryAccent
                         )
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -750,8 +789,8 @@ fun CreateNoteReminderDialog(
                                 },
                                 label = { Text(label) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ElectricCyan.copy(alpha = 0.2f),
-                                    selectedLabelColor = ElectricCyan
+                                    selectedContainerColor = palette.primaryAccent.copy(alpha = 0.2f),
+                                    selectedLabelColor = palette.primaryAccent
                                 )
                             )
                         }
@@ -790,8 +829,8 @@ fun CreateNoteReminderDialog(
                             },
                             label = { Text(strings.customTimeLabel) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ElectricCyan.copy(alpha = 0.2f),
-                                selectedLabelColor = ElectricCyan
+                                selectedContainerColor = palette.primaryAccent.copy(alpha = 0.2f),
+                                selectedLabelColor = palette.primaryAccent
                             )
                         )
                     }
@@ -816,8 +855,8 @@ fun CreateNoteReminderDialog(
                 },
                 enabled = title.isNotBlank() || content.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ElectricBlue,
-                    contentColor = IceWhite
+                    containerColor = palette.secondaryAccent,
+                    contentColor = Color.White
                 ),
                 modifier = Modifier.testTag("save_note_button")
             ) {
@@ -827,9 +866,9 @@ fun CreateNoteReminderDialog(
         dismissButton = {
             OutlinedButton(
                 onClick = onDismiss,
-                border = BorderStroke(1.dp, GlassBorderBlue)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
-                Text(strings.cancel, color = MistBlue)
+                Text(strings.cancel, color = palette.textSecondary)
             }
         }
     )
@@ -843,6 +882,7 @@ fun AppUpdateDialog(
     onSkipVersion: () -> Unit,
     onDownloadUpdate: () -> Unit
 ) {
+    val palette = com.example.ui.theme.LocalOmnixPalette.current
     val currentLabel = if (BuildConfig.CI_BUILD_NUMBER > 0) {
         "v${BuildConfig.VERSION_NAME}-b${BuildConfig.CI_BUILD_NUMBER}"
     } else {
@@ -851,9 +891,9 @@ fun AppUpdateDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CyberNavySurface,
-        titleContentColor = IceWhite,
-        textContentColor = MistBlue,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
         shape = RoundedCornerShape(24.dp),
         modifier = Modifier.testTag("update_available_dialog"),
         icon = {
@@ -861,14 +901,14 @@ fun AppUpdateDialog(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(ElectricBlue.copy(alpha = 0.22f))
-                    .border(1.dp, ElectricCyan.copy(alpha = 0.7f), CircleShape),
+                    .background(palette.secondaryAccent.copy(alpha = 0.22f))
+                    .border(1.dp, palette.primaryAccent.copy(alpha = 0.7f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.SystemUpdate,
                     contentDescription = null,
-                    tint = ElectricCyan
+                    tint = palette.primaryAccent
                 )
             }
         },
@@ -883,12 +923,12 @@ fun AppUpdateDialog(
                 Text(
                     text = strings.updateDialogSubtitle,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MistBlue
+                    color = palette.textSecondary
                 )
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = ElevatedNavyCard,
-                    border = BorderStroke(1.dp, GlassBorderBlue),
+                    color = palette.elevatedCard,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -902,19 +942,19 @@ fun AppUpdateDialog(
                             Text(
                                 text = strings.updateCurrentVersionLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MutedSlateBlue
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
                                 text = currentLabel,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = IceWhite
+                                color = palette.textPrimary
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
                                 text = strings.updateLatestVersionLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = ElectricCyan
+                                color = palette.primaryAccent
                             )
                             Text(
                                 text = release.tagName.ifBlank { release.title },
@@ -928,7 +968,7 @@ fun AppUpdateDialog(
                     Text(
                         text = release.notes.take(240),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MutedSlateBlue,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -937,7 +977,7 @@ fun AppUpdateDialog(
                     onClick = onSkipVersion,
                     modifier = Modifier.align(Alignment.End)
                 ) {
-                    Text(strings.updateSkipButton, color = MutedSlateBlue)
+                    Text(strings.updateSkipButton, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         },
@@ -945,8 +985,8 @@ fun AppUpdateDialog(
             Button(
                 onClick = onDownloadUpdate,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ElectricBlue,
-                    contentColor = IceWhite
+                    containerColor = palette.secondaryAccent,
+                    contentColor = Color.White
                 ),
                 modifier = Modifier.testTag("update_download_confirm_button")
             ) {
@@ -962,9 +1002,9 @@ fun AppUpdateDialog(
         dismissButton = {
             OutlinedButton(
                 onClick = onDismiss,
-                border = BorderStroke(1.dp, GlassBorderBlue)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
-                Text(strings.updateLaterButton, color = MistBlue)
+                Text(strings.updateLaterButton, color = palette.textSecondary)
             }
         }
     )

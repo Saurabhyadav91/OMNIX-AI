@@ -1,12 +1,16 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,26 +27,41 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -62,29 +81,36 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.BuildConfig
 import com.example.core.AppLanguage
 import com.example.core.OmnixStrings
+import com.example.core.PhoneDiagnosticsAndApps
+import com.example.data.preferences.AccentPalette
 import com.example.data.preferences.DEFAULT_OMNIX_APP_URL
 import com.example.data.preferences.DEFAULT_OMNIX_RELEASES_URL
+import com.example.data.preferences.FREE_DAILY_AI_LIMIT
+import com.example.data.preferences.NetworkPreference
 import com.example.data.preferences.OmnixSettings
+import com.example.data.preferences.PRO_DAILY_AI_LIMIT
 import com.example.data.preferences.ResponseStyle
 import com.example.ui.AppUpdateUiState
 import com.example.ui.components.GlowCard
-import com.example.ui.theme.ElectricBlue
-import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.EmeraldOnline
-import com.example.ui.theme.GlassBorderBlue
 import com.example.ui.theme.GoldPremium
-import com.example.ui.theme.IceWhite
-import com.example.ui.theme.MistBlue
-import com.example.ui.theme.MutedSlateBlue
+import com.example.ui.theme.LocalOmnixPalette
+import com.google.firebase.auth.FirebaseUser
 import java.io.File
 import java.io.FileInputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,13 +121,24 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     strings: OmnixStrings,
     settings: OmnixSettings,
+    currentUser: FirebaseUser?,
+    isAuthBusy: Boolean,
+    memoriesCount: Int,
     notesCount: Int,
     chatCount: Int,
     onSelectLanguage: (AppLanguage) -> Unit,
+    onToggleDarkTheme: (Boolean) -> Unit,
+    onSelectAccentPalette: (AccentPalette) -> Unit,
+    onSelectNetworkPreference: (NetworkPreference) -> Unit,
     onToggleAutoSpeak: (Boolean) -> Unit,
     onSpeechRateChange: (Float) -> Unit,
     onTestVoice: () -> Unit,
+    onToggleAssistantNotification: (Boolean) -> Unit,
     onToggleConfirmSensitive: (Boolean) -> Unit,
+    onToggleCloudMemorySync: (Boolean) -> Unit,
+    onSignInGoogle: () -> Unit,
+    onSignOut: () -> Unit,
+    onOpenMemoryVault: () -> Unit,
     onToggleProPreview: (Boolean) -> Unit,
     onSelectResponseStyle: (ResponseStyle) -> Unit,
     onUpdateAppShareUrl: (String) -> Unit,
@@ -110,13 +147,18 @@ fun SettingsScreen(
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit,
     onDownloadUpdate: (String) -> Unit,
+    onExportDataJson: suspend () -> String,
+    onDeleteAllData: () -> Unit,
     onShowToast: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val palette = LocalOmnixPalette.current
     val scope = rememberCoroutineScope()
     val isHindi = settings.language == AppLanguage.HINDI
+
     var isExportingApk by remember { mutableStateOf(false) }
+    var confirmDeleteAll by remember { mutableStateOf(false) }
     var editableAppUrl by remember(settings.appShareUrl) { mutableStateOf(settings.appShareUrl) }
 
     val apkFile = remember(context) {
@@ -125,7 +167,7 @@ fun SettingsScreen(
     }
     val apkSizeMb = remember(apkFile) {
         val bytes = apkFile?.takeIf { it.exists() }?.length() ?: 0L
-        if (bytes > 0L) String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0)) else null
+        if (bytes > 0L) String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0)) else null
     }
 
     val createApkLauncher = rememberLauncherForActivityResult(
@@ -142,9 +184,7 @@ fun SettingsScreen(
             val saved = withContext(Dispatchers.IO) {
                 try {
                     context.contentResolver.openOutputStream(destinationUri)?.use { out ->
-                        FileInputStream(source).use { input ->
-                            input.copyTo(out)
-                        }
+                        FileInputStream(source).use { input -> input.copyTo(out) }
                     } != null
                 } catch (_: Exception) {
                     false
@@ -152,6 +192,42 @@ fun SettingsScreen(
             }
             isExportingApk = false
             onShowToast(if (saved) strings.apkSavedSuccess else strings.apkSaveFailed)
+        }
+    }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { destinationUri: Uri? ->
+        if (destinationUri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val jsonPayload = onExportDataJson()
+            val saved = withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openOutputStream(destinationUri)?.use { out ->
+                        out.write(jsonPayload.toByteArray(Charsets.UTF_8))
+                    } != null
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            onShowToast(
+                if (saved) {
+                    if (isHindi) "डेटा JSON के रूप में सेव हो गया।" else "User data exported to JSON."
+                } else {
+                    if (isHindi) "JSON एक्सपोर्ट विफल रहा।" else "Failed to export data."
+                }
+            )
+        }
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onToggleAssistantNotification(true)
+        } else {
+            onToggleAssistantNotification(false)
+            onShowToast(strings.notifPermissionNeededToast)
         }
     }
 
@@ -170,24 +246,223 @@ fun SettingsScreen(
                 Text(
                     text = strings.settingsTitle,
                     style = MaterialTheme.typography.headlineMedium,
-                    color = IceWhite
+                    color = palette.textPrimary
                 )
             }
 
-            // 1. Language Selection (English & Hindi)
+            // 1. Google Account & Cloud Sync
+            item {
+                GlowCard(
+                    highlightGlow = currentUser != null,
+                    modifier = Modifier.testTag("settings_account_card")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.AccountCircle,
+                            contentDescription = null,
+                            tint = if (currentUser != null) EmeraldOnline else palette.primaryAccent
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = strings.accountSectionTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = palette.textPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    if (currentUser != null) {
+                        Text(
+                            text = currentUser.displayName ?: "OMNIX User",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary
+                        )
+                        if (!currentUser.email.isNullOrBlank()) {
+                            Text(
+                                text = currentUser.email.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CloudSync,
+                                        contentDescription = null,
+                                        tint = palette.primaryAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = strings.cloudSyncToggleLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = palette.textPrimary
+                                    )
+                                }
+                                Text(
+                                    text = strings.cloudSyncDesc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = settings.cloudMemorySyncEnabled,
+                                onCheckedChange = onToggleCloudMemorySync,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = EmeraldOnline
+                                ),
+                                modifier = Modifier.testTag("settings_cloud_sync_switch")
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            enabled = !isAuthBusy,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_signout_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = palette.textSecondary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.signOutButton, color = palette.textSecondary)
+                        }
+                    } else {
+                        Text(
+                            text = strings.signedOutDesc,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textSecondary
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = onSignInGoogle,
+                            enabled = !isAuthBusy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.secondaryAccent,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_google_signin_button")
+                        ) {
+                            if (isAuthBusy) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            } else {
+                                Icon(Icons.Filled.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(strings.signInGoogleButton)
+                        }
+                    }
+                }
+            }
+
+            // 2. Appearance (Light / Dark + Accent Palettes)
+            item {
+                GlowCard(modifier = Modifier.testTag("settings_theme_card")) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Palette, contentDescription = null, tint = palette.primaryAccent)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = strings.themeSectionTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = palette.textPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FilterChip(
+                            selected = settings.isDarkTheme,
+                            onClick = { onToggleDarkTheme(true) },
+                            leadingIcon = { Icon(Icons.Filled.DarkMode, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            label = { Text(strings.darkThemeLabel) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = palette.secondaryAccent.copy(alpha = 0.25f),
+                                selectedLabelColor = palette.primaryAccent
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_dark_theme_chip")
+                        )
+                        FilterChip(
+                            selected = !settings.isDarkTheme,
+                            onClick = { onToggleDarkTheme(false) },
+                            leadingIcon = { Icon(Icons.Filled.LightMode, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            label = { Text(strings.lightThemeLabel) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = palette.secondaryAccent.copy(alpha = 0.25f),
+                                selectedLabelColor = palette.primaryAccent
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_light_theme_chip")
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = strings.accentColorLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AccentPalette.entries.forEach { accent ->
+                            val selected = settings.accentPalette == accent
+                            val dotColor = Color(accent.primaryHex)
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectAccentPalette(accent) },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor)
+                                    )
+                                },
+                                label = { Text(if (isHindi) accent.labelHi else accent.labelEn) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = dotColor.copy(alpha = 0.2f),
+                                    selectedLabelColor = if (palette.isDark) dotColor else palette.textPrimary
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Language & Network Mode
             item {
                 GlowCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.Language,
-                            contentDescription = null,
-                            tint = ElectricCyan
-                        )
+                        Icon(Icons.Filled.Language, contentDescription = null, tint = palette.primaryAccent)
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = strings.languageSectionTitle,
                             style = MaterialTheme.typography.titleLarge,
-                            color = IceWhite
+                            color = palette.textPrimary
                         )
                     }
                     Spacer(modifier = Modifier.height(12.dp))
@@ -200,10 +475,10 @@ fun SettingsScreen(
                             Surface(
                                 onClick = { onSelectLanguage(lang) },
                                 shape = RoundedCornerShape(16.dp),
-                                color = if (selected) ElectricBlue.copy(alpha = 0.28f) else Color.Transparent,
+                                color = if (selected) palette.secondaryAccent.copy(alpha = 0.24f) else Color.Transparent,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (selected) ElectricCyan else GlassBorderBlue
+                                    if (selected) palette.primaryAccent else MaterialTheme.colorScheme.outline
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -216,34 +491,55 @@ fun SettingsScreen(
                                     Text(
                                         text = lang.nativeName,
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = if (selected) ElectricCyan else IceWhite
+                                        color = if (selected) palette.primaryAccent else palette.textPrimary
                                     )
                                     Text(
                                         text = lang.displayName,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MistBlue
+                                        color = palette.textSecondary
                                     )
                                 }
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Wifi, contentDescription = null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = strings.networkModeSectionTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NetworkPreference.entries.forEach { pref ->
+                            FilterChip(
+                                selected = settings.networkPreference == pref,
+                                onClick = { onSelectNetworkPreference(pref) },
+                                label = { Text(if (isHindi) pref.labelHi else pref.labelEn) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = palette.secondaryAccent.copy(alpha = 0.25f),
+                                    selectedLabelColor = palette.primaryAccent
+                                )
+                            )
+                        }
+                    }
                 }
             }
 
-            // 2. Voice & TTS
+            // 4. Voice, TTS & Quick-Launch Notification
             item {
                 GlowCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = null,
-                            tint = ElectricCyan
-                        )
+                        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = palette.primaryAccent)
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = strings.voiceAudioSectionTitle,
                             style = MaterialTheme.typography.titleLarge,
-                            color = IceWhite
+                            color = palette.textPrimary
                         )
                     }
                     Spacer(modifier = Modifier.height(12.dp))
@@ -255,14 +551,14 @@ fun SettingsScreen(
                         Text(
                             text = strings.autoSpeakLabel,
                             style = MaterialTheme.typography.titleMedium,
-                            color = IceWhite
+                            color = palette.textPrimary
                         )
                         Switch(
                             checked = settings.autoSpeakReplies,
                             onCheckedChange = onToggleAutoSpeak,
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = IceWhite,
-                                checkedTrackColor = ElectricBlue
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = palette.secondaryAccent
                             ),
                             modifier = Modifier.testTag("settings_autospeak_switch")
                         )
@@ -275,12 +571,12 @@ fun SettingsScreen(
                         Text(
                             text = strings.speechRateLabel,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MistBlue
+                            color = palette.textSecondary
                         )
                         Text(
                             text = "${((settings.ttsSpeechRate * 100).roundToInt() / 100.0)}x",
                             style = MaterialTheme.typography.labelMedium,
-                            color = ElectricCyan
+                            color = palette.primaryAccent
                         )
                     }
                     Slider(
@@ -288,43 +584,96 @@ fun SettingsScreen(
                         onValueChange = onSpeechRateChange,
                         valueRange = 0.7f..1.5f,
                         colors = SliderDefaults.colors(
-                            thumbColor = ElectricCyan,
-                            activeTrackColor = ElectricBlue
+                            thumbColor = palette.primaryAccent,
+                            activeTrackColor = palette.secondaryAccent
                         )
                     )
                     OutlinedButton(
                         onClick = onTestVoice,
-                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f)),
+                        border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.6f)),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(48.dp)
                             .testTag("settings_test_voice_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = null,
-                            tint = ElectricCyan,
+                            tint = palette.primaryAccent,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(strings.testVoiceLabel, color = ElectricCyan)
+                        Text(strings.testVoiceLabel, color = palette.primaryAccent)
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Filled.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = palette.primaryAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = strings.assistantNotifLabel,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.textPrimary
+                                )
+                            }
+                            Text(
+                                text = strings.assistantNotifDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = settings.assistantNotificationEnabled,
+                            onCheckedChange = { enable ->
+                                if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (!granted) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        return@Switch
+                                    }
+                                }
+                                onToggleAssistantNotification(enable)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = palette.secondaryAccent
+                            ),
+                            modifier = Modifier.testTag("settings_quick_notif_switch")
+                        )
                     }
                 }
             }
 
-            // 3. Safety & Local Memory
+            // 5. Privacy, Consent, Quota, Memory & Data Ownership
             item {
-                GlowCard {
+                val todayIso = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+                val usedToday = if (settings.dailyAiUsageDate == todayIso) settings.dailyAiUsageCount else 0
+                val dailyCap = if (settings.isProPreviewEnabled) PRO_DAILY_AI_LIMIT else FREE_DAILY_AI_LIMIT
+                val quotaFraction = (usedToday.toFloat() / dailyCap.toFloat()).coerceIn(0f, 1f)
+
+                GlowCard(modifier = Modifier.testTag("settings_privacy_card")) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.Shield,
-                            contentDescription = null,
-                            tint = EmeraldOnline
-                        )
+                        Icon(Icons.Filled.Shield, contentDescription = null, tint = EmeraldOnline)
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = strings.safetySectionTitle,
                             style = MaterialTheme.typography.titleLarge,
-                            color = IceWhite
+                            color = palette.textPrimary
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
@@ -337,12 +686,12 @@ fun SettingsScreen(
                             Text(
                                 text = strings.confirmSensitiveLabel,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = IceWhite
+                                color = palette.textPrimary
                             )
                             Text(
                                 text = strings.confirmSensitiveDesc,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MistBlue
+                                color = palette.textSecondary
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
@@ -350,25 +699,145 @@ fun SettingsScreen(
                             checked = settings.confirmSensitiveActions,
                             onCheckedChange = onToggleConfirmSensitive,
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = IceWhite,
+                                checkedThumbColor = Color.White,
                                 checkedTrackColor = EmeraldOnline
                             )
                         )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.dailyUsageLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.textSecondary
+                        )
+                        Text(
+                            text = "$usedToday / $dailyCap",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.primaryAccent
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { quotaFraction },
+                        color = palette.primaryAccent,
+                        trackColor = palette.elevatedCard,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = if (isHindi) {
-                            "लोकल स्टोरेज: $notesCount नोट्स/रिमाइंडर • $chatCount चैट संदेश"
+                            "लोकल वॉल्ट: $memoriesCount मेमोरी • $notesCount नोट्स • $chatCount संदेश"
                         } else {
-                            "Local Storage: $notesCount notes & reminders • $chatCount saved chat messages"
+                            "Local Vault: $memoriesCount memories • $notesCount notes & reminders • $chatCount messages"
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        color = ElectricCyan
+                        color = palette.primaryAccent
                     )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenMemoryVault,
+                            border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.6f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_open_memory_button")
+                        ) {
+                            Icon(Icons.Filled.Psychology, contentDescription = null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.actionMemoryVault, color = palette.primaryAccent, maxLines = 1)
+                        }
+
+                        OutlinedButton(
+                            onClick = { PhoneDiagnosticsAndApps.openAppPermissionsSettings(context) },
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_permissions_button")
+                        ) {
+                            Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.permissionsManagerButton, color = palette.textSecondary, maxLines = 1)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                exportJsonLauncher.launch("omnix-backup-$todayIso.json")
+                            },
+                            border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.6f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_export_json_button")
+                        ) {
+                            Icon(Icons.Filled.FileDownload, contentDescription = null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.exportDataButton, color = palette.primaryAccent, maxLines = 1)
+                        }
+
+                        OutlinedButton(
+                            onClick = { confirmDeleteAll = true },
+                            border = BorderStroke(1.dp, CrimsonError.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_delete_all_button")
+                        ) {
+                            Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = CrimsonError, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.deleteAllDataButton, color = CrimsonError, maxLines = 1)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.elevatedCard,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = strings.privacyPolicyTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = EmeraldOnline
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = strings.privacyPolicySummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
+                        }
+                    }
                 }
             }
 
-            // 4. Free Section
+            // 6. Free Plan Card
             item {
                 GlowCard(highlightGlow = !settings.isProPreviewEnabled) {
                     Row(
@@ -377,43 +846,35 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = null,
-                                tint = ElectricCyan
-                            )
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = palette.primaryAccent)
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = strings.freePlanTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = IceWhite
-                            )
+                            Text(strings.freePlanTitle, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
                         }
                         PlanBadge(text = strings.freePlanBadge, color = EmeraldOnline)
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     val freeFeatures = if (isHindi) {
                         listOf(
-                            "Gemini 3.8 Flash लाइव AI चैट और स्ट्रीमिंग",
-                            "अंग्रेज़ी और हिंदी वॉइस इनपुट व TTS",
-                            "डिवाइस पर सुरक्षित लोकल नोट्स और रिमाइंडर",
-                            "कॉल और मैसेज से पहले स्पष्ट सुरक्षा पुष्टि"
+                            "Gemini 4 Hydrogen लाइव AI चैट, इमेज व PDF विश्लेषण",
+                            "अंग्रेज़ी और हिंदी वॉइस इनपुट, वॉइस चयन व TTS",
+                            "ऑफ़लाइन कैलकुलेटर, यूनिट कन्वर्टर, नोट्स व ऐप लॉन्चर",
+                            "कॉल, SMS और WhatsApp से पहले स्पष्ट सुरक्षा पुष्टि"
                         )
                     } else {
                         listOf(
-                            "Live Gemini 3.8 Flash streaming chat",
-                            "English & Hindi voice input + Text-to-Speech",
-                            "Local on-device notes & reminders vault",
-                            "Confirmation gate before sensitive calls or messages"
+                            "Live Gemini 4 Hydrogen streaming chat, image & PDF analysis",
+                            "English & Hindi voice input, voice selection & TTS",
+                            "Offline calculator, unit converter, notes & app launcher",
+                            "Explicit confirmation gate before calls, SMS, or WhatsApp"
                         )
                     }
                     freeFeatures.forEach { feature ->
-                        PlanFeatureRow(text = feature, tint = ElectricCyan)
+                        PlanFeatureRow(text = feature, tint = palette.primaryAccent)
                     }
                 }
             }
 
-            // 5. Premium Section
+            // 7. Pro Plan Preview Card
             item {
                 GlowCard(
                     highlightGlow = settings.isProPreviewEnabled,
@@ -425,17 +886,9 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.WorkspacePremium,
-                                contentDescription = null,
-                                tint = GoldPremium
-                            )
+                            Icon(Icons.Filled.WorkspacePremium, contentDescription = null, tint = GoldPremium)
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = strings.premiumPlanTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = GoldPremium
-                            )
+                            Text(strings.premiumPlanTitle, style = MaterialTheme.typography.titleLarge, color = GoldPremium)
                         }
                         PlanBadge(text = strings.premiumPlanBadge, color = GoldPremium)
                     }
@@ -443,14 +896,14 @@ fun SettingsScreen(
                     val proFeatures = if (isHindi) {
                         listOf(
                             "कस्टम AI उत्तर शैली (संक्षिप्त, संतुलित, विस्तृत)",
-                            "प्राथमिकता और गहन संदर्भ संवाद मोड",
-                            "विस्तारित पर्सनल असिस्टेंट वर्कफ़्लो नियंत्रण"
+                            "500/दिन विस्तारित क्लाउड AI कोटा प्रीव्यू",
+                            "पर्सनल मेमोरी और लगातार वॉइस संवाद मोड"
                         )
                     } else {
                         listOf(
                             "Custom AI response style (Concise, Balanced, Detailed)",
-                            "Extended multi-turn context & deep prompt formatting",
-                            "Personal assistant voice & workflow tuning"
+                            "500/day expanded Cloud AI quota preview",
+                            "Deep personal memory context & continuous voice mode"
                         )
                     }
                     proFeatures.forEach { feature ->
@@ -463,36 +916,21 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.proPreviewToggleLabel,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = IceWhite
-                            )
-                            Text(
-                                text = strings.proPreviewDesc,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MutedSlateBlue
-                            )
+                            Text(strings.proPreviewToggleLabel, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                            Text(strings.proPreviewDesc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Switch(
                             checked = settings.isProPreviewEnabled,
                             onCheckedChange = onToggleProPreview,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = IceWhite,
-                                checkedTrackColor = GoldPremium
-                            ),
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = GoldPremium),
                             modifier = Modifier.testTag("settings_pro_preview_switch")
                         )
                     }
 
                     if (settings.isProPreviewEnabled) {
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = strings.responseStyleLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = GoldPremium
-                        )
+                        Text(strings.responseStyleLabel, style = MaterialTheme.typography.labelLarge, color = GoldPremium)
                         Spacer(modifier = Modifier.height(6.dp))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ResponseStyle.entries.forEach { style ->
@@ -512,7 +950,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. Share App (URL)
+            // 8. Share App (URL)
             item {
                 GlowCard(
                     highlightGlow = true,
@@ -524,17 +962,9 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.Share,
-                                contentDescription = null,
-                                tint = ElectricCyan
-                            )
+                            Icon(Icons.Filled.Share, contentDescription = null, tint = palette.primaryAccent)
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = strings.shareAppSectionTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = IceWhite
-                            )
+                            Text(strings.shareAppSectionTitle, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
                         }
                         if (editableAppUrl.trim() != DEFAULT_OMNIX_APP_URL) {
                             TextButton(
@@ -543,23 +973,14 @@ fun SettingsScreen(
                                     onUpdateAppShareUrl(DEFAULT_OMNIX_APP_URL)
                                 }
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.RestartAlt,
-                                    contentDescription = null,
-                                    tint = ElectricCyan,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Icon(Icons.Filled.RestartAlt, contentDescription = null, tint = palette.primaryAccent, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(strings.resetDefaultUrlButton, color = ElectricCyan)
+                                Text(strings.resetDefaultUrlButton, color = palette.primaryAccent)
                             }
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = strings.shareAppSectionDesc,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MistBlue
-                    )
+                    Text(strings.shareAppSectionDesc, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
                         value = editableAppUrl,
@@ -571,21 +992,15 @@ fun SettingsScreen(
                             }
                         },
                         label = { Text(strings.shareAppUrlLabel) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Link,
-                                contentDescription = null,
-                                tint = ElectricCyan
-                            )
-                        },
+                        leadingIcon = { Icon(Icons.Filled.Link, contentDescription = null, tint = palette.primaryAccent) },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricCyan,
-                            unfocusedBorderColor = GlassBorderBlue,
-                            focusedTextColor = IceWhite,
-                            unfocusedTextColor = IceWhite,
-                            focusedLabelColor = ElectricCyan,
-                            unfocusedLabelColor = MutedSlateBlue
+                            focusedBorderColor = palette.primaryAccent,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            focusedLabelColor = palette.primaryAccent,
+                            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -601,8 +1016,8 @@ fun SettingsScreen(
                             },
                             label = { Text(strings.sharePresetWebLink) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ElectricBlue.copy(alpha = 0.25f),
-                                selectedLabelColor = ElectricCyan
+                                selectedContainerColor = palette.secondaryAccent.copy(alpha = 0.25f),
+                                selectedLabelColor = palette.primaryAccent
                             )
                         )
                         FilterChip(
@@ -613,8 +1028,8 @@ fun SettingsScreen(
                             },
                             label = { Text(strings.sharePresetApkLink) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ElectricBlue.copy(alpha = 0.25f),
-                                selectedLabelColor = ElectricCyan
+                                selectedContainerColor = palette.secondaryAccent.copy(alpha = 0.25f),
+                                selectedLabelColor = palette.primaryAccent
                             )
                         )
                     }
@@ -633,21 +1048,14 @@ fun SettingsScreen(
                                     onShowToast(strings.shareAppInvalidUrlError)
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ElectricBlue,
-                                contentColor = IceWhite
-                            ),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryAccent, contentColor = Color.White),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
                                 .testTag("settings_share_app_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Share,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(strings.shareAppButton)
                         }
@@ -664,27 +1072,22 @@ fun SettingsScreen(
                                     onShowToast(strings.shareAppInvalidUrlError)
                                 }
                             },
-                            border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
+                            border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.65f)),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
                                 .testTag("settings_copy_app_url_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.ContentCopy,
-                                contentDescription = null,
-                                tint = ElectricCyan,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.copyLinkButton, color = ElectricCyan)
+                            Text(strings.copyLinkButton, color = palette.primaryAccent)
                         }
                     }
                 }
             }
 
-            // 7. App Updates (GitHub Releases)
+            // 9. App Updates (GitHub Releases)
             item {
                 val currentVersionBadge = if (BuildConfig.CI_BUILD_NUMBER > 0) {
                     "v${BuildConfig.VERSION_NAME}-b${BuildConfig.CI_BUILD_NUMBER}"
@@ -701,26 +1104,14 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.SystemUpdate,
-                                contentDescription = null,
-                                tint = ElectricCyan
-                            )
+                            Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = palette.primaryAccent)
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = strings.updatesSectionTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = IceWhite
-                            )
+                            Text(strings.updatesSectionTitle, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
                         }
-                        PlanBadge(text = currentVersionBadge, color = ElectricCyan)
+                        PlanBadge(text = currentVersionBadge, color = palette.primaryAccent)
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = strings.updatesSectionDesc,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MistBlue
-                    )
+                    Text(strings.updatesSectionDesc, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -730,17 +1121,14 @@ fun SettingsScreen(
                         Text(
                             text = strings.autoCheckUpdatesLabel,
                             style = MaterialTheme.typography.titleMedium,
-                            color = IceWhite,
+                            color = palette.textPrimary,
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Switch(
                             checked = settings.autoCheckUpdates,
                             onCheckedChange = onToggleAutoCheckUpdates,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = IceWhite,
-                                checkedTrackColor = ElectricBlue
-                            ),
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.secondaryAccent),
                             modifier = Modifier.testTag("settings_autoupdate_switch")
                         )
                     }
@@ -748,36 +1136,20 @@ fun SettingsScreen(
                     when (updateUiState) {
                         is AppUpdateUiState.Available -> {
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "${strings.updateAvailableBanner} ${updateUiState.release.tagName}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = EmeraldOnline
-                            )
+                            Text("${strings.updateAvailableBanner} ${updateUiState.release.tagName}", style = MaterialTheme.typography.labelLarge, color = EmeraldOnline)
                         }
                         is AppUpdateUiState.UpToDate -> {
                             Spacer(modifier = Modifier.height(8.dp))
                             val suffix = updateUiState.latestRelease?.tagName?.let { " ($it)" }.orEmpty()
-                            Text(
-                                text = "${strings.updateUpToDateLabel}$suffix",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = EmeraldOnline
-                            )
+                            Text("${strings.updateUpToDateLabel}$suffix", style = MaterialTheme.typography.labelMedium, color = EmeraldOnline)
                         }
                         is AppUpdateUiState.NoReleasesYet -> {
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = strings.updateNoReleasesLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MistBlue
-                            )
+                            Text(strings.updateNoReleasesLabel, style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
                         }
                         is AppUpdateUiState.Error -> {
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "${strings.updateCheckFailedLabel} (${updateUiState.message})",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MistBlue
-                            )
+                            Text("${strings.updateCheckFailedLabel} (${updateUiState.message})", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
                         }
                         else -> Unit
                     }
@@ -786,21 +1158,14 @@ fun SettingsScreen(
                     if (updateUiState is AppUpdateUiState.Available) {
                         Button(
                             onClick = { onDownloadUpdate(updateUiState.release.downloadUrl) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = EmeraldOnline,
-                                contentColor = Color(0xFF031525)
-                            ),
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldOnline, contentColor = Color(0xFF031525)),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .testTag("settings_download_update_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(strings.updateDownloadButton)
                         }
@@ -810,7 +1175,7 @@ fun SettingsScreen(
                     OutlinedButton(
                         onClick = onCheckForUpdates,
                         enabled = updateUiState !is AppUpdateUiState.Checking,
-                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
+                        border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.65f)),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -818,48 +1183,34 @@ fun SettingsScreen(
                             .testTag("settings_check_update_button")
                     ) {
                         if (updateUiState is AppUpdateUiState.Checking) {
-                            CircularProgressIndicator(
-                                color = ElectricCyan,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            CircularProgressIndicator(color = palette.primaryAccent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(strings.checkingUpdatesLabel, color = ElectricCyan)
+                            Text(strings.checkingUpdatesLabel, color = palette.primaryAccent)
                         } else {
-                            Icon(
-                                imageVector = Icons.Filled.SystemUpdate,
-                                contentDescription = null,
-                                tint = ElectricCyan,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(strings.checkForUpdatesButton, color = ElectricCyan)
+                            Text(strings.checkForUpdatesButton, color = palette.primaryAccent)
                         }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(
                         onClick = { onDownloadUpdate(DEFAULT_OMNIX_RELEASES_URL) },
-                        border = BorderStroke(1.dp, GlassBorderBlue),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
                             .testTag("settings_open_releases_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Link,
-                            contentDescription = null,
-                            tint = MistBlue,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Filled.Link, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(strings.openReleasesPageButton, color = MistBlue)
+                        Text(strings.openReleasesPageButton, color = palette.textSecondary)
                     }
                 }
             }
 
-            // 7. App Package (APK) Download / Export
+            // 10. App Package (APK) Export
             item {
                 GlowCard(modifier = Modifier.testTag("settings_apk_card")) {
                     Row(
@@ -868,38 +1219,21 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.Download,
-                                contentDescription = null,
-                                tint = ElectricCyan
-                            )
+                            Icon(Icons.Filled.Download, contentDescription = null, tint = palette.primaryAccent)
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = strings.apkSectionTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = IceWhite
-                            )
+                            Text(strings.apkSectionTitle, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
                         }
                         if (apkSizeMb != null) {
-                            PlanBadge(text = "v${BuildConfig.VERSION_NAME} • $apkSizeMb", color = ElectricCyan)
+                            PlanBadge(text = "v${BuildConfig.VERSION_NAME} • $apkSizeMb", color = palette.primaryAccent)
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = strings.apkSectionDesc,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MistBlue
-                    )
+                    Text(strings.apkSectionDesc, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(
-                        onClick = {
-                            createApkLauncher.launch("OMNIX-v${BuildConfig.VERSION_NAME}.apk")
-                        },
+                        onClick = { createApkLauncher.launch("OMNIX-v${BuildConfig.VERSION_NAME}.apk") },
                         enabled = !isExportingApk && apkFile?.exists() == true,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ElectricBlue,
-                            contentColor = IceWhite
-                        ),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryAccent, contentColor = Color.White),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -907,19 +1241,11 @@ fun SettingsScreen(
                             .testTag("settings_download_apk_button")
                     ) {
                         if (isExportingApk) {
-                            CircularProgressIndicator(
-                                color = IceWhite,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(strings.apkExportingLabel)
                         } else {
-                            Icon(
-                                imageVector = Icons.Filled.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(strings.apkDownloadButton)
                         }
@@ -928,6 +1254,44 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
+    }
+
+    if (confirmDeleteAll) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAll = false },
+            containerColor = palette.surfaceCard,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = { Text(strings.deleteAllDataButton) },
+            text = {
+                Text(
+                    if (isHindi) {
+                        "यह डिवाइस से सभी चैट, मेमोरी, नोट्स, रिमाइंडर और सिंक किए गए क्लाउड मेमोरी आइटम स्थायी रूप से हटा देगा।"
+                    } else {
+                        "This permanently deletes all local chats, personal memories, notes, reminders, and synced cloud memories."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDeleteAll = false
+                        onDeleteAllData()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonError, contentColor = Color.White)
+                ) {
+                    Text(strings.delete)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { confirmDeleteAll = false },
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Text(strings.cancel, color = palette.textSecondary)
+                }
+            }
+        )
     }
 }
 
@@ -949,6 +1313,7 @@ private fun PlanBadge(text: String, color: Color) {
 
 @Composable
 private fun PlanFeatureRow(text: String, tint: Color) {
+    val palette = LocalOmnixPalette.current
     Row(
         modifier = Modifier.padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -963,7 +1328,7 @@ private fun PlanFeatureRow(text: String, tint: Color) {
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
-            color = MistBlue
+            color = palette.textSecondary
         )
     }
 }

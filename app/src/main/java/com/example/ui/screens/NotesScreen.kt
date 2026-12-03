@@ -90,6 +90,7 @@ fun NotesScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val palette = com.example.ui.theme.LocalOmnixPalette.current
     var selectedFilter by remember { mutableStateOf(VaultFilter.ALL) }
     val lifecycleOwner = LocalLifecycleOwner.current
     var hasNotifPermission by remember {
@@ -153,7 +154,7 @@ fun NotesScreen(
             Text(
                 text = strings.notesTitle,
                 style = MaterialTheme.typography.headlineMedium,
-                color = IceWhite
+                color = palette.textPrimary
             )
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -163,8 +164,8 @@ fun NotesScreen(
                     onClick = { selectedFilter = VaultFilter.ALL },
                     label = { Text(strings.filterAll) },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = ElectricBlue.copy(alpha = 0.28f),
-                        selectedLabelColor = ElectricCyan
+                        selectedContainerColor = palette.secondaryAccent.copy(alpha = 0.25f),
+                        selectedLabelColor = palette.primaryAccent
                     ),
                     modifier = Modifier.testTag("notes_filter_all")
                 )
@@ -173,8 +174,8 @@ fun NotesScreen(
                     onClick = { selectedFilter = VaultFilter.NOTES },
                     label = { Text(strings.filterNotes) },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = ElectricBlue.copy(alpha = 0.28f),
-                        selectedLabelColor = ElectricCyan
+                        selectedContainerColor = palette.secondaryAccent.copy(alpha = 0.25f),
+                        selectedLabelColor = palette.primaryAccent
                     ),
                     modifier = Modifier.testTag("notes_filter_notes")
                 )
@@ -183,8 +184,8 @@ fun NotesScreen(
                     onClick = { selectedFilter = VaultFilter.REMINDERS },
                     label = { Text(strings.filterReminders) },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = ElectricBlue.copy(alpha = 0.28f),
-                        selectedLabelColor = ElectricCyan
+                        selectedContainerColor = palette.secondaryAccent.copy(alpha = 0.25f),
+                        selectedLabelColor = palette.primaryAccent
                     ),
                     modifier = Modifier.testTag("notes_filter_reminders")
                 )
@@ -217,7 +218,7 @@ fun NotesScreen(
                             Text(
                                 text = strings.notifPermissionDesc,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = IceWhite
+                                color = palette.textPrimary
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -227,9 +228,9 @@ fun NotesScreen(
                                     notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
                             },
-                            border = BorderStroke(1.dp, ElectricCyan)
+                            border = BorderStroke(1.dp, palette.primaryAccent)
                         ) {
-                            Text(strings.grantPermission, color = ElectricCyan)
+                            Text(strings.grantPermission, color = palette.primaryAccent)
                         }
                     }
                 }
@@ -256,7 +257,7 @@ fun NotesScreen(
                                 Icons.Outlined.Description
                             },
                             contentDescription = null,
-                            tint = ElectricCyan,
+                            tint = palette.primaryAccent,
                             modifier = Modifier.size(40.dp)
                         )
                         Text(
@@ -266,7 +267,7 @@ fun NotesScreen(
                                 strings.noNotesYet
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MistBlue
+                            color = palette.textSecondary
                         )
                     }
                 }
@@ -292,8 +293,8 @@ fun NotesScreen(
 
         FloatingActionButton(
             onClick = { onOpenCreateDialog(selectedFilter == VaultFilter.REMINDERS) },
-            containerColor = ElectricCyan,
-            contentColor = DeepSpaceNavy,
+            containerColor = palette.primaryAccent,
+            contentColor = if (palette.isDark) DeepSpaceNavy else androidx.compose.ui.graphics.Color.White,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(20.dp)
@@ -316,13 +317,14 @@ private fun NoteReminderCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val palette = com.example.ui.theme.LocalOmnixPalette.current
     val priorityEnum = remember(item.priority) {
         ItemPriority.entries.firstOrNull { it.name == item.priority } ?: ItemPriority.NORMAL
     }
     val priorityColor = when (priorityEnum) {
         ItemPriority.URGENT -> CrimsonError
         ItemPriority.HIGH -> AmberWarning
-        ItemPriority.NORMAL -> ElectricCyan
+        ItemPriority.NORMAL -> palette.primaryAccent
     }
     val priorityLabel = if (language == AppLanguage.HINDI) priorityEnum.labelHi else priorityEnum.labelEn
 
@@ -343,7 +345,7 @@ private fun NoteReminderCard(
                 Icon(
                     imageVector = if (item.isCompleted) Icons.Filled.CheckCircle else Icons.Outlined.Circle,
                     contentDescription = stringResource(id = R.string.cd_toggle_complete),
-                    tint = if (item.isCompleted) EmeraldOnline else ElectricCyan
+                    tint = if (item.isCompleted) EmeraldOnline else palette.primaryAccent
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -367,7 +369,7 @@ private fun NoteReminderCard(
                         Icon(
                             imageVector = Icons.Filled.NotificationsActive,
                             contentDescription = null,
-                            tint = ElectricCyan,
+                            tint = palette.primaryAccent,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -378,14 +380,14 @@ private fun NoteReminderCard(
                     style = MaterialTheme.typography.titleMedium.copy(
                         textDecoration = if (item.isCompleted) TextDecoration.LineThrough else TextDecoration.None
                     ),
-                    color = if (item.isCompleted) MutedSlateBlue else IceWhite
+                    color = if (item.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant else palette.textPrimary
                 )
                 if (item.content.isNotBlank()) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = item.content,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (item.isCompleted) MutedSlateBlue else MistBlue
+                        color = if (item.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant else palette.textSecondary
                     )
                 }
                 if (item.reminderAtMillis != null) {
@@ -393,7 +395,7 @@ private fun NoteReminderCard(
                     Text(
                         text = dateFormatter.format(Date(item.reminderAtMillis)),
                         style = MaterialTheme.typography.labelMedium,
-                        color = ElectricCyan
+                        color = palette.primaryAccent
                     )
                 }
             }
@@ -402,14 +404,14 @@ private fun NoteReminderCard(
                     Icon(
                         imageVector = Icons.Outlined.Edit,
                         contentDescription = editContentDesc,
-                        tint = ElectricCyan
+                        tint = palette.primaryAccent
                     )
                 }
                 IconButton(onClick = onDelete) {
                     Icon(
                         imageVector = Icons.Filled.DeleteOutline,
                         contentDescription = stringResource(id = R.string.cd_delete_item),
-                        tint = MutedSlateBlue
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

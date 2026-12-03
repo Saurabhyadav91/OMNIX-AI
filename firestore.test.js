@@ -38,10 +38,11 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated user: cannot read, list, or write user profiles", async () => {
+test("Unauthenticated user: cannot read, list, or write user profiles or memories", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("users").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("memories").get());
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
@@ -171,4 +172,71 @@ test("Cross-user isolation & PII protection: Alice cannot get, list, or write Bo
     })
   );
   await assertFails(aliceDb.collection("users").doc(BOB_UID).delete());
+});
+
+test("Personal Memories subcollection: owner CRUD works and cross-user / invalid fields are blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("memories").doc("mem_1").set({
+      userId: ALICE_UID,
+      category: "PREFERENCE",
+      title: "Language style",
+      content: "Keep replies concise with bullet points.",
+      pinned: true,
+      sensitive: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("memories").get()
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("memories").doc("mem_1").update({
+      category: "INSTRUCTION",
+      title: "Language style updated",
+      content: "Use concise bullets and Hindi greetings.",
+      pinned: false,
+      sensitive: false,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Invalid category blocked
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("memories").doc("mem_2").set({
+      userId: ALICE_UID,
+      category: "ADMIN_OVERRIDE",
+      title: "Bad",
+      content: "Blocked",
+      pinned: false,
+      sensitive: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Immutable userId / createdAt change blocked
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("memories").doc("mem_1").update({
+      userId: BOB_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Bob cannot read, list, update, or delete Alice's memories
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("memories").doc("mem_1").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("memories").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("memories").doc("mem_1").delete()
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("memories").doc("mem_1").delete()
+  );
 });

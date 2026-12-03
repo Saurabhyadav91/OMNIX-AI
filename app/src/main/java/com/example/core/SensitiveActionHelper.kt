@@ -6,7 +6,8 @@ import android.net.Uri
 
 enum class SensitiveActionType {
     CALL,
-    MESSAGE
+    MESSAGE,
+    WHATSAPP
 }
 
 data class PendingSensitiveAction(
@@ -37,6 +38,18 @@ object SensitiveActionHelper {
                 PendingSensitiveAction(
                     type = SensitiveActionType.CALL,
                     phoneNumber = foundPhone
+                )
+            }
+            lower.startsWith("whatsapp ") || lower.contains("send whatsapp") ||
+                lower.contains("whatsapp message") || lower.contains("व्हाट्सएप") -> {
+                val body = trimmed
+                    .replaceFirst(Regex("""^(send\s+whatsapp|whatsapp\s+message|whatsapp)\s*""", RegexOption.IGNORE_CASE), "")
+                    .replace(foundPhone, "")
+                    .trim()
+                PendingSensitiveAction(
+                    type = SensitiveActionType.WHATSAPP,
+                    phoneNumber = foundPhone,
+                    messageBody = body
                 )
             }
             lower.startsWith("text ") || lower.startsWith("sms ") || lower.startsWith("message ") ||
@@ -101,6 +114,44 @@ object SensitiveActionHelper {
             }
         }
         for (intent in candidates) {
+            try {
+                context.startActivity(intent)
+                return true
+            } catch (_: Exception) {
+            }
+        }
+        return false
+    }
+
+    fun launchWhatsAppShare(context: Context, phoneNumber: String, body: String): Boolean {
+        val cleanDigits = phoneNumber.filter { it.isDigit() }
+        val cleanBody = body.trim()
+        val intents = buildList {
+            if (cleanDigits.length >= 7) {
+                val encoded = Uri.encode(cleanBody)
+                add(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$cleanDigits?text=$encoded")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
+            add(
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    setPackage("com.whatsapp")
+                    if (cleanBody.isNotBlank()) putExtra(Intent.EXTRA_TEXT, cleanBody)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+            add(
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    if (cleanBody.isNotBlank()) putExtra(Intent.EXTRA_TEXT, cleanBody)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        }
+        for (intent in intents) {
             try {
                 context.startActivity(intent)
                 return true

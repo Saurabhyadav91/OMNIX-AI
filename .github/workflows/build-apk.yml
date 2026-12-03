@@ -69,6 +69,15 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Run Backend Unit Tests
+        run: python3 -m unittest discover -s backend/tests -v
+
+      - name: Run Android JVM Unit Tests
+        run: gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --tests "com.example.Omnix*" --no-daemon
+
+      - name: Build Debug APK
+        run: gradle :app:assembleDebug --no-daemon -PciBuildNumber=${{ github.run_number }}
+
       - name: Build Release APK
         env:
           KEYSTORE_PATH: /tmp/omnix-upload-key.jks
@@ -76,12 +85,21 @@ jobs:
           KEY_PASSWORD: android
         run: gradle :app:assembleRelease --no-daemon -PciBuildNumber=${{ github.run_number }}
 
-      - name: Prepare APK artifact
+      - name: Prepare APK artifacts
         run: |
           mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/OMNIX-debug.apk
           cp app/build/outputs/apk/release/app-release.apk dist/OMNIX.apk
 
-      - name: Upload OMNIX APK Artifact
+      - name: Upload OMNIX Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OMNIX-debug-apk
+          path: dist/OMNIX-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload OMNIX Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OMNIX-apk
@@ -95,11 +113,11 @@ jobs:
         run: |
           VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
           TAG="v${VERSION_NAME:-1.0}-b${{ github.run_number }}"
-          NOTES="Automated OMNIX Android APK build #${{ github.run_number }} (commit ${{ github.sha }}). Install over your existing OMNIX app without losing local notes or settings."
+          NOTES="Automated OMNIX Android APK build #${{ github.run_number }} (commit ${{ github.sha }}). Download OMNIX-debug.apk (debug build) or OMNIX.apk (signed release build)."
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/OMNIX.apk --clobber
+            gh release upload "$TAG" dist/OMNIX-debug.apk dist/OMNIX.apk --clobber
           else
-            gh release create "$TAG" dist/OMNIX.apk \
+            gh release create "$TAG" dist/OMNIX-debug.apk dist/OMNIX.apk \
               --title "OMNIX $TAG" \
               --notes "$NOTES" \
               --latest

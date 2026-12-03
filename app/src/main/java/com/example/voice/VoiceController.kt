@@ -3,6 +3,8 @@ package com.example.voice
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -17,17 +19,28 @@ import java.util.UUID
 
 private const val TAG = "VoiceController"
 
+data class VoiceOption(
+    val name: String,
+    val localeTag: String,
+    val label: String
+)
+
 class VoiceController(context: Context) {
 
     private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
     private var isTtsFailed = false
-    private var pendingUtterance: Pair<String, Long?>? = null
+    private var pendingUtterance: Triple<String, Long?, (() -> Unit)?>? = null
+    private var activeUtteranceDoneCallback: Pair<String, (() -> Unit)>? = null
+
     private var currentLanguage: AppLanguage = AppLanguage.ENGLISH
     private var currentSpeechRate: Float = 1.0f
+    private var currentSelectedVoiceName: String = ""
+    private var currentVolume: Float = 1.0f
 
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
@@ -44,6 +57,9 @@ class VoiceController(context: Context) {
     private val _speakingMessageId = MutableStateFlow<Long?>(null)
     val speakingMessageId: StateFlow<Long?> = _speakingMessageId.asStateFlow()
 
+    private val _availableVoices = MutableStateFlow<List<VoiceOption>>(emptyList())
+    val availableVoices: StateFlow<List<VoiceOption>> = _availableVoices.asStateFlow()
+
     init {
         initTts()
     }
@@ -54,6 +70,7 @@ class VoiceController(context: Context) {
                 if (status == TextToSpeech.SUCCESS) {
                     isTtsReady = true
                     isTtsFailed = false
+                    refreshAvailableVoices()
                     applyTtsConfig()
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
@@ -63,22 +80,29 @@ class VoiceController(context: Context) {
                         override fun onDone(utteranceId: String?) {
                             _isSpeaking.value = false
                             _speakingMessageId.value = null
+                            val callbackPair = activeUtteranceDoneCallback
+                            if (callbackPair != null && callbackPair.first == utteranceId) {
+                                activeUtteranceDoneCallback = null
+                                mainHandler.post { callbackPair.second.invoke() }
+                            }
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
                             _isSpeaking.value = false
                             _speakingMessageId.value = null
+                            activeUtteranceDoneCallback = null
                         }
 
                         override fun onError(utteranceId: String?, errorCode: Int) {
                             _isSpeaking.value = false
                             _speakingMessageId.value = null
+                            activeUtteranceDoneCallback = null
                         }
                     })
-                    pendingUtterance?.let { (text, msgId) ->
+                    pendingUtterance?.let { (text, msgId, onDone) ->
                         pendingUtterance = null
-                        speak(text, msgId)
+                        speak(text, msgId, onDone = onDone)
                     }
                 } else {
                     isTtsFailed = true
@@ -91,9 +115,41 @@ class VoiceController(context: Context) {
         }
     }
 
-    fun updateSettings(language: AppLanguage, speechRate: Float) {
+    private fun refreshAvailableVoices() {
+        val engine = tts ?: return
+        try {
+            val voices = engine.voices.orEmpty()
+                .filter { v ->
+                    val lang = v.locale?.language.orEmpty().lowercase()
+                    lang == "en" || lang == "hi"
+                }
+                .sortedWith(compareBy({ it.locale?.toLanguageTag().orEmpty() }, { it.name }))
+                .take(16)
+                .mapIndexed { idx, v ->
+                    val tag = v.locale?.toLanguageTag().orEmpty()
+                    val langLabel = if (v.locale?.language == "hi") "हिन्दी" else "EN"
+                    val quality = if (v.isNetworkConnectionRequired) "Cloud" else "Local"
+                    VoiceOption(
+                        name = v.name,
+                        localeTag = tag,
+                        label = "$langLabel ($tag) #${idx + 1} • $quality"
+                    )
+                }
+            _availableVoices.value = voices
+        } catch (_: Exception) {
+        }
+    }
+
+    fun updateSettings(
+        language: AppLanguage,
+        speechRate: Float,
+        selectedVoiceName: String = currentSelectedVoiceName,
+        volume: Float = currentVolume
+    ) {
         currentLanguage = language
         currentSpeechRate = speechRate
+        currentSelectedVoiceName = selectedVoiceName
+        currentVolume = volume.coerceIn(0f, 1f)
         applyTtsConfig()
     }
 
@@ -101,9 +157,17 @@ class VoiceController(context: Context) {
         val engine = tts ?: return
         if (!isTtsReady) return
         try {
-            val result = engine.setLanguage(currentLanguage.ttsLocale)
-            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                engine.setLanguage(AppLanguage.ENGLISH.ttsLocale)
+            val customVoice = if (currentSelectedVoiceName.isNotBlank()) {
+                engine.voices?.firstOrNull { it.name == currentSelectedVoiceName }
+            } else null
+
+            if (customVoice != null) {
+                engine.voice = customVoice
+            } else {
+                val result = engine.setLanguage(currentLanguage.ttsLocale)
+                if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    engine.setLanguage(AppLanguage.ENGLISH.ttsLocale)
+                }
             }
             engine.setSpeechRate(currentSpeechRate)
         } catch (e: Exception) {
@@ -130,6 +194,7 @@ class VoiceController(context: Context) {
             return
         }
 
+        // Barge-in interruption: stop active TTS before capturing mic
         stopSpeaking()
         stopListening()
 
@@ -226,6 +291,7 @@ class VoiceController(context: Context) {
     fun speak(
         text: String,
         messageId: Long? = null,
+        onDone: (() -> Unit)? = null,
         onUnavailable: ((String) -> Unit)? = null
     ) {
         if (text.isBlank()) return
@@ -241,7 +307,7 @@ class VoiceController(context: Context) {
         }
         val engine = tts
         if (engine == null || !isTtsReady) {
-            pendingUtterance = text to messageId
+            pendingUtterance = Triple(text, messageId, onDone)
             return
         }
         applyTtsConfig()
@@ -250,13 +316,19 @@ class VoiceController(context: Context) {
             .replace("##", "")
             .replace("`", "")
             .trim()
+        val utteranceId = UUID.randomUUID().toString()
+        activeUtteranceDoneCallback = if (onDone != null) (utteranceId to onDone) else null
         _speakingMessageId.value = messageId
         _isSpeaking.value = true
-        engine.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+        val params = Bundle().apply {
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, currentVolume)
+        }
+        engine.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
     }
 
     fun stopSpeaking() {
         pendingUtterance = null
+        activeUtteranceDoneCallback = null
         try {
             tts?.stop()
         } catch (_: Exception) {

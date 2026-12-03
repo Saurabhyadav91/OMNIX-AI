@@ -39,6 +39,27 @@ interface OmnixDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChatMessage(message: ChatMessageEntity): Long
 
+    @Query("SELECT * FROM chat_messages WHERE text LIKE '%' || :query || '%' ORDER BY timestampMillis DESC")
+    suspend fun searchChatMessages(query: String): List<ChatMessageEntity>
+
     @Query("DELETE FROM chat_messages")
     suspend fun clearChatMessages()
+
+    @Query("SELECT * FROM user_memories ORDER BY isPinned DESC, updatedAtMillis DESC")
+    fun observeAllMemories(): Flow<List<UserMemoryEntity>>
+
+    @Query("SELECT * FROM user_memories ORDER BY isPinned DESC, updatedAtMillis DESC")
+    suspend fun getAllMemoriesOnce(): List<UserMemoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMemory(memory: UserMemoryEntity): Long
+
+    @Update
+    suspend fun updateMemory(memory: UserMemoryEntity)
+
+    @Query("DELETE FROM user_memories WHERE id = :id")
+    suspend fun deleteMemoryById(id: Long)
+
+    @Query("DELETE FROM user_memories")
+    suspend fun clearAllMemories()
 }

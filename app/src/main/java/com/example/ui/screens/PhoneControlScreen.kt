@@ -5,7 +5,6 @@ import android.provider.ContactsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +30,9 @@ import androidx.compose.material.icons.automirrored.filled.PhoneCallback
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.Bluetooth
@@ -40,11 +41,14 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RingVolume
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -78,21 +82,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
+import com.example.core.DeviceDiagnostics
+import com.example.core.InstalledAppEntry
 import com.example.core.OmnixStrings
 import com.example.core.PhoneControlHelper
 import com.example.core.PhoneControlState
+import com.example.core.PhoneDiagnosticsAndApps
 import com.example.notifications.IncomingCommEvent
 import com.example.notifications.IncomingCommType
 import com.example.ui.components.GlowCard
-import com.example.ui.theme.CyberNavySurface
-import com.example.ui.theme.ElectricBlue
-import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.EmeraldOnline
-import com.example.ui.theme.GlassBorderBlue
 import com.example.ui.theme.GoldPremium
-import com.example.ui.theme.IceWhite
-import com.example.ui.theme.MistBlue
-import com.example.ui.theme.MutedSlateBlue
+import com.example.ui.theme.LocalOmnixPalette
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -108,6 +109,8 @@ fun PhoneControlScreen(
     isNotificationAccessGranted: Boolean,
     incomingEvents: List<IncomingCommEvent>,
     phoneControlState: PhoneControlState,
+    diagnostics: DeviceDiagnostics,
+    installedApps: List<InstalledAppEntry>,
     onOpenNotificationAccess: () -> Unit,
     onToggleAutoAnnounce: (Boolean) -> Unit,
     onClearIncoming: () -> Unit,
@@ -116,19 +119,34 @@ fun PhoneControlScreen(
     onSpeakIncoming: (IncomingCommEvent) -> Unit,
     onCallNumber: (String) -> Unit,
     onSendMessage: (String, String) -> Unit,
+    onSendWhatsApp: (String, String) -> Unit,
     onGenerateMessageDraft: (topic: String, recipientName: String, onDraftReady: (String) -> Unit) -> Unit,
     onToggleFlashlight: () -> Unit,
     onMediaVolumeChange: (Int) -> Unit,
     onRingVolumeChange: (Int) -> Unit,
     onToggleRingMute: () -> Unit,
+    onRefreshDiagnosticsAndApps: () -> Unit,
+    onLaunchInstalledApp: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val palette = LocalOmnixPalette.current
+    val isHi = language == AppLanguage.HINDI
+
     var outgoingPhone by remember { mutableStateOf("") }
     var recipientName by remember { mutableStateOf("") }
     var draftTopic by remember { mutableStateOf("") }
     var messageBody by remember { mutableStateOf("") }
     var isDraftingAiMessage by remember { mutableStateOf(false) }
+    var appSearchQuery by remember { mutableStateOf("") }
+
+    val filteredApps = remember(installedApps, appSearchQuery) {
+        val q = appSearchQuery.trim()
+        val list = if (q.isEmpty()) installedApps else installedApps.filter {
+            it.label.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true)
+        }
+        list.take(24)
+    }
 
     val contactPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -175,12 +193,12 @@ fun PhoneControlScreen(
                     Text(
                         text = strings.controlTitle,
                         style = MaterialTheme.typography.headlineMedium,
-                        color = IceWhite
+                        color = palette.textPrimary
                     )
                     Text(
                         text = strings.controlSubtitle,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MistBlue
+                        color = palette.textSecondary
                     )
                 }
             }
@@ -209,7 +227,7 @@ fun PhoneControlScreen(
                             Text(
                                 text = strings.incomingHubTitle,
                                 style = MaterialTheme.typography.titleLarge,
-                                color = IceWhite
+                                color = palette.textPrimary
                             )
                         }
                         Surface(
@@ -233,7 +251,7 @@ fun PhoneControlScreen(
                     Text(
                         text = strings.notifAccessDesc,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MistBlue
+                        color = palette.textSecondary
                     )
 
                     if (!isNotificationAccessGranted) {
@@ -241,8 +259,8 @@ fun PhoneControlScreen(
                         Button(
                             onClick = onOpenNotificationAccess,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ElectricBlue,
-                                contentColor = IceWhite
+                                containerColor = palette.secondaryAccent,
+                                contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -269,7 +287,7 @@ fun PhoneControlScreen(
                         Text(
                             text = strings.autoAnnounceIncomingLabel,
                             style = MaterialTheme.typography.titleMedium,
-                            color = IceWhite,
+                            color = palette.textPrimary,
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -277,8 +295,8 @@ fun PhoneControlScreen(
                             checked = autoAnnounceIncoming,
                             onCheckedChange = onToggleAutoAnnounce,
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = IceWhite,
-                                checkedTrackColor = ElectricBlue
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = palette.secondaryAccent
                             ),
                             modifier = Modifier.testTag("control_auto_announce_switch")
                         )
@@ -296,11 +314,11 @@ fun PhoneControlScreen(
                                 Icon(
                                     imageVector = Icons.Filled.DeleteSweep,
                                     contentDescription = null,
-                                    tint = MistBlue,
+                                    tint = palette.textSecondary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(strings.clearIncomingButton, color = MistBlue)
+                                Text(strings.clearIncomingButton, color = palette.textSecondary)
                             }
                         }
                     }
@@ -313,7 +331,7 @@ fun PhoneControlScreen(
                         Text(
                             text = strings.noIncomingEventsYet,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MutedSlateBlue
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -335,7 +353,7 @@ fun PhoneControlScreen(
                 }
             }
 
-            // 2. Outgoing Call & AI Message Composer
+            // 2. Outgoing Call, SMS & WhatsApp Composer
             item {
                 GlowCard(modifier = Modifier.testTag("control_outgoing_card")) {
                     Row(
@@ -343,7 +361,10 @@ fun PhoneControlScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.Call,
                                 contentDescription = null,
@@ -353,9 +374,10 @@ fun PhoneControlScreen(
                             Text(
                                 text = strings.outgoingHubTitle,
                                 style = MaterialTheme.typography.titleLarge,
-                                color = IceWhite
+                                color = palette.textPrimary
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         OutlinedButton(
                             onClick = {
                                 val pickIntent = Intent(
@@ -364,7 +386,7 @@ fun PhoneControlScreen(
                                 )
                                 contactPickerLauncher.launch(pickIntent)
                             },
-                            border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
+                            border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.65f)),
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
@@ -374,11 +396,11 @@ fun PhoneControlScreen(
                             Icon(
                                 imageVector = Icons.Filled.Contacts,
                                 contentDescription = null,
-                                tint = ElectricCyan,
+                                tint = palette.primaryAccent,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.pickContactButton, color = ElectricCyan)
+                            Text(strings.pickContactButton, color = palette.primaryAccent)
                         }
                     }
 
@@ -387,7 +409,7 @@ fun PhoneControlScreen(
                         Text(
                             text = recipientName,
                             style = MaterialTheme.typography.labelLarge,
-                            color = ElectricCyan
+                            color = palette.primaryAccent
                         )
                     }
 
@@ -423,7 +445,7 @@ fun PhoneControlScreen(
                         Button(
                             onClick = {
                                 val topic = draftTopic.ifBlank { messageBody }.ifBlank {
-                                    if (language == AppLanguage.HINDI) "हालचाल पूछने के लिए विनम्र संदेश" else "Polite quick check-in message"
+                                    if (isHi) "हालचाल पूछने के लिए विनम्र संदेश" else "Polite quick check-in message"
                                 }
                                 isDraftingAiMessage = true
                                 onGenerateMessageDraft(topic, recipientName) { generated ->
@@ -435,8 +457,8 @@ fun PhoneControlScreen(
                             },
                             enabled = !isDraftingAiMessage,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ElectricBlue,
-                                contentColor = IceWhite
+                                containerColor = palette.secondaryAccent,
+                                contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -445,7 +467,7 @@ fun PhoneControlScreen(
                         ) {
                             if (isDraftingAiMessage) {
                                 CircularProgressIndicator(
-                                    color = IceWhite,
+                                    color = Color.White,
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -475,9 +497,10 @@ fun PhoneControlScreen(
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
                             onClick = { onCallNumber(outgoingPhone) },
@@ -497,14 +520,14 @@ fun PhoneControlScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.actionCallContact, fontWeight = FontWeight.SemiBold)
+                            Text(strings.actionCallContact, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
 
                         Button(
                             onClick = { onSendMessage(outgoingPhone, messageBody) },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ElectricBlue,
-                                contentColor = IceWhite
+                                containerColor = palette.secondaryAccent,
+                                contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -518,7 +541,28 @@ fun PhoneControlScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.actionSendMessage, fontWeight = FontWeight.SemiBold)
+                            Text(strings.openMessaging, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+
+                        Button(
+                            onClick = { onSendWhatsApp(outgoingPhone, messageBody) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF128C7E),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("control_send_whatsapp_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.openWhatsAppLabel, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
                 }
@@ -530,22 +574,21 @@ fun PhoneControlScreen(
                     Text(
                         text = strings.deviceControlTitle,
                         style = MaterialTheme.typography.titleLarge,
-                        color = IceWhite
+                        color = palette.textPrimary
                     )
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Flashlight Card Row
                     Surface(
                         onClick = onToggleFlashlight,
                         shape = RoundedCornerShape(16.dp),
                         color = if (phoneControlState.flashlightOn) {
-                            ElectricCyan.copy(alpha = 0.2f)
+                            palette.primaryAccent.copy(alpha = 0.2f)
                         } else {
-                            CyberNavySurface.copy(alpha = 0.7f)
+                            palette.elevatedCard
                         },
                         border = BorderStroke(
                             1.dp,
-                            if (phoneControlState.flashlightOn) ElectricCyan else GlassBorderBlue
+                            if (phoneControlState.flashlightOn) palette.primaryAccent else MaterialTheme.colorScheme.outline
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -567,26 +610,25 @@ fun PhoneControlScreen(
                                         Icons.Filled.FlashlightOff
                                     },
                                     contentDescription = strings.flashlightLabel,
-                                    tint = if (phoneControlState.flashlightOn) ElectricCyan else MistBlue
+                                    tint = if (phoneControlState.flashlightOn) palette.primaryAccent else palette.textSecondary
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
                                     text = strings.flashlightLabel,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = IceWhite
+                                    color = palette.textPrimary
                                 )
                             }
                             Text(
                                 text = if (phoneControlState.flashlightOn) strings.flashlightOn else strings.flashlightOff,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (phoneControlState.flashlightOn) ElectricCyan else MutedSlateBlue
+                                color = if (phoneControlState.flashlightOn) palette.primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Media Volume
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -594,12 +636,12 @@ fun PhoneControlScreen(
                         Text(
                             text = strings.mediaVolumeLabel,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MistBlue
+                            color = palette.textSecondary
                         )
                         Text(
                             text = "${phoneControlState.mediaVolume} / ${phoneControlState.mediaMaxVolume}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = ElectricCyan
+                            color = palette.primaryAccent
                         )
                     }
                     Slider(
@@ -607,13 +649,12 @@ fun PhoneControlScreen(
                         onValueChange = { onMediaVolumeChange(it.roundToInt()) },
                         valueRange = 0f..phoneControlState.mediaMaxVolume.toFloat(),
                         colors = SliderDefaults.colors(
-                            thumbColor = ElectricCyan,
-                            activeTrackColor = ElectricBlue
+                            thumbColor = palette.primaryAccent,
+                            activeTrackColor = palette.secondaryAccent
                         ),
                         modifier = Modifier.testTag("control_media_volume_slider")
                     )
 
-                    // Ring Volume + Mute Button
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -622,7 +663,7 @@ fun PhoneControlScreen(
                         Text(
                             text = strings.ringVolumeLabel,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MistBlue
+                            color = palette.textSecondary
                         )
                         Text(
                             text = "${phoneControlState.ringVolume} / ${phoneControlState.ringMaxVolume}",
@@ -645,7 +686,7 @@ fun PhoneControlScreen(
                         onClick = onToggleRingMute,
                         border = BorderStroke(
                             1.dp,
-                            if (phoneControlState.isRingMuted) GoldPremium else GlassBorderBlue
+                            if (phoneControlState.isRingMuted) GoldPremium else MaterialTheme.colorScheme.outline
                         ),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -660,13 +701,13 @@ fun PhoneControlScreen(
                                 Icons.Filled.RingVolume
                             },
                             contentDescription = null,
-                            tint = if (phoneControlState.isRingMuted) GoldPremium else ElectricCyan,
+                            tint = if (phoneControlState.isRingMuted) GoldPremium else palette.primaryAccent,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = strings.muteRingButton,
-                            color = if (phoneControlState.isRingMuted) GoldPremium else ElectricCyan
+                            color = if (phoneControlState.isRingMuted) GoldPremium else palette.primaryAccent
                         )
                     }
 
@@ -676,53 +717,184 @@ fun PhoneControlScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        DeviceQuickChip(
-                            label = strings.wifiControlLabel,
-                            icon = Icons.Filled.Wifi,
-                            testTag = "control_wifi_chip",
-                            onClick = { PhoneControlHelper.openWifiPanel(context) }
+                        DeviceQuickChip(strings.wifiControlLabel, Icons.Filled.Wifi, "control_wifi_chip") {
+                            PhoneControlHelper.openWifiPanel(context)
+                        }
+                        DeviceQuickChip(strings.internetControlLabel, Icons.Filled.Public, "control_internet_chip") {
+                            PhoneControlHelper.openInternetPanel(context)
+                        }
+                        DeviceQuickChip(strings.bluetoothControlLabel, Icons.Filled.Bluetooth, "control_bluetooth_chip") {
+                            PhoneControlHelper.openBluetoothSettings(context)
+                        }
+                        DeviceQuickChip(strings.cameraControlLabel, Icons.Filled.CameraAlt, "control_camera_chip") {
+                            PhoneControlHelper.openCamera(context)
+                        }
+                        DeviceQuickChip(strings.alarmControlLabel, Icons.Filled.Alarm, "control_alarm_chip") {
+                            PhoneControlHelper.openSetAlarm(context)
+                        }
+                        DeviceQuickChip(strings.displayControlLabel, Icons.Filled.Brightness6, "control_display_chip") {
+                            PhoneControlHelper.openDisplaySettings(context)
+                        }
+                        DeviceQuickChip(strings.batteryControlLabel, Icons.Filled.BatteryStd, "control_battery_chip") {
+                            PhoneControlHelper.openBatterySettings(context)
+                        }
+                    }
+                }
+            }
+
+            // 4. Live Device Diagnostics & App Permissions
+            item {
+                GlowCard(modifier = Modifier.testTag("control_diagnostics_card")) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Devices, contentDescription = null, tint = palette.primaryAccent)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = strings.deviceDiagnosticsTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = palette.textPrimary
+                            )
+                        }
+                        IconButton(onClick = onRefreshDiagnosticsAndApps) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Refresh",
+                                tint = palette.primaryAccent
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val chargingText = if (diagnostics.isCharging) {
+                        if (isHi) "चार्ज हो रहा है" else "Charging"
+                    } else {
+                        if (isHi) "बैटरी पर" else "On Battery"
+                    }
+                    Text(
+                        text = "${diagnostics.deviceModel} • Android ${diagnostics.androidVersion} (SDK ${diagnostics.sdkInt})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = palette.textPrimary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DiagStatPill(
+                            label = if (diagnostics.batteryPercent >= 0) "${diagnostics.batteryPercent}% ($chargingText)" else chargingText,
+                            accent = EmeraldOnline
                         )
-                        DeviceQuickChip(
-                            label = strings.internetControlLabel,
-                            icon = Icons.Filled.Public,
-                            testTag = "control_internet_chip",
-                            onClick = { PhoneControlHelper.openInternetPanel(context) }
+                        DiagStatPill(
+                            label = String.format(
+                                Locale.US,
+                                "Storage: %.1f / %.1f GB free",
+                                diagnostics.availableStorageGb,
+                                diagnostics.totalStorageGb
+                            ),
+                            accent = palette.primaryAccent
                         )
-                        DeviceQuickChip(
-                            label = strings.bluetoothControlLabel,
-                            icon = Icons.Filled.Bluetooth,
-                            testTag = "control_bluetooth_chip",
-                            onClick = { PhoneControlHelper.openBluetoothSettings(context) }
+                        DiagStatPill(
+                            label = "RAM: ${diagnostics.freeRamMb} / ${diagnostics.totalRamMb} MB free",
+                            accent = palette.secondaryAccent
                         )
-                        DeviceQuickChip(
-                            label = strings.cameraControlLabel,
-                            icon = Icons.Filled.CameraAlt,
-                            testTag = "control_camera_chip",
-                            onClick = { PhoneControlHelper.openCamera(context) }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { PhoneDiagnosticsAndApps.openAppPermissionsSettings(context) },
+                        border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("control_permissions_button")
+                    ) {
+                        Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = palette.primaryAccent)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(strings.permissionsManagerButton, color = palette.primaryAccent)
+                    }
+                }
+            }
+
+            // 5. Installed App Search & Launcher
+            item {
+                GlowCard(modifier = Modifier.testTag("control_apps_launcher_card")) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Apps, contentDescription = null, tint = palette.primaryAccent)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "${strings.installedAppsTitle} (${installedApps.size})",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = palette.textPrimary
                         )
-                        DeviceQuickChip(
-                            label = strings.alarmControlLabel,
-                            icon = Icons.Filled.Alarm,
-                            testTag = "control_alarm_chip",
-                            onClick = { PhoneControlHelper.openSetAlarm(context) }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = appSearchQuery,
+                        onValueChange = { appSearchQuery = it },
+                        label = { Text(strings.searchAppsHint) },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Search, contentDescription = null, tint = palette.primaryAccent)
+                        },
+                        singleLine = true,
+                        colors = omnixTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("control_app_search_input")
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    if (filteredApps.isEmpty()) {
+                        Text(
+                            text = if (isHi) "कोई मेल खाने वाला ऐप नहीं मिला।" else "No matching launchable apps found.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textSecondary
                         )
-                        DeviceQuickChip(
-                            label = strings.displayControlLabel,
-                            icon = Icons.Filled.Brightness6,
-                            testTag = "control_display_chip",
-                            onClick = { PhoneControlHelper.openDisplaySettings(context) }
-                        )
-                        DeviceQuickChip(
-                            label = strings.batteryControlLabel,
-                            icon = Icons.Filled.BatteryStd,
-                            testTag = "control_battery_chip",
-                            onClick = { PhoneControlHelper.openBatterySettings(context) }
-                        )
+                    } else {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            filteredApps.forEach { entry ->
+                                Surface(
+                                    onClick = { onLaunchInstalledApp(entry.packageName) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = palette.elevatedCard,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                ) {
+                                    Text(
+                                        text = entry.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun DiagStatPill(label: String, accent: Color) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = accent.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.5f))
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = accent,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        )
     }
 }
 
@@ -737,6 +909,7 @@ private fun IncomingEventCard(
     onCallBack: () -> Unit,
     onSpeak: () -> Unit
 ) {
+    val palette = LocalOmnixPalette.current
     var replyDraft by remember(event.id, event.aiSuggestedReply) {
         mutableStateOf(event.aiSuggestedReply.orEmpty())
     }
@@ -745,7 +918,7 @@ private fun IncomingEventCard(
         SimpleDateFormat("hh:mm a", locale).format(Date(event.timestampMillis))
     }
     val isCall = event.type == IncomingCommType.CALL
-    val accent = if (isCall) EmeraldOnline else ElectricCyan
+    val accent = if (isCall) EmeraldOnline else palette.primaryAccent
 
     GlowCard(
         highlightGlow = isCall,
@@ -773,7 +946,7 @@ private fun IncomingEventCard(
                 Text(
                     text = "${event.appName} • $timeText",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MistBlue
+                    color = palette.textSecondary
                 )
             }
             IconButton(
@@ -783,7 +956,7 @@ private fun IncomingEventCard(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                     contentDescription = strings.testVoiceLabel,
-                    tint = ElectricCyan
+                    tint = palette.primaryAccent
                 )
             }
         }
@@ -791,7 +964,7 @@ private fun IncomingEventCard(
         Text(
             text = event.sender,
             style = MaterialTheme.typography.titleMedium,
-            color = IceWhite,
+            color = palette.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -800,7 +973,7 @@ private fun IncomingEventCard(
             Text(
                 text = event.body,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MistBlue
+                color = palette.textSecondary
             )
         }
 
@@ -812,7 +985,7 @@ private fun IncomingEventCard(
             OutlinedButton(
                 onClick = onGenerateAiReply,
                 enabled = !event.isGeneratingReply && isOnline,
-                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
+                border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.65f)),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -820,7 +993,7 @@ private fun IncomingEventCard(
             ) {
                 if (event.isGeneratingReply) {
                     CircularProgressIndicator(
-                        color = ElectricCyan,
+                        color = palette.primaryAccent,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(16.dp)
                     )
@@ -828,12 +1001,12 @@ private fun IncomingEventCard(
                     Icon(
                         imageVector = Icons.Filled.AutoAwesome,
                         contentDescription = null,
-                        tint = ElectricCyan,
+                        tint = palette.primaryAccent,
                         modifier = Modifier.size(16.dp)
                     )
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(strings.aiReplyButton, color = ElectricCyan)
+                Text(strings.aiReplyButton, color = palette.primaryAccent)
             }
 
             if (isCall) {
@@ -878,8 +1051,8 @@ private fun IncomingEventCard(
                     onClick = { onSendReply(replyDraft) },
                     enabled = replyDraft.isNotBlank(),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ElectricBlue,
-                        contentColor = IceWhite
+                        containerColor = palette.secondaryAccent,
+                        contentColor = Color.White
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.height(52.dp)
@@ -902,11 +1075,12 @@ private fun DeviceQuickChip(
     testTag: String,
     onClick: () -> Unit
 ) {
+    val palette = LocalOmnixPalette.current
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = CyberNavySurface.copy(alpha = 0.85f),
-        border = BorderStroke(1.dp, GlassBorderBlue),
+        color = palette.elevatedCard,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
             .height(48.dp)
             .testTag(testTag)
@@ -918,14 +1092,14 @@ private fun DeviceQuickChip(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = ElectricCyan,
+                tint = palette.primaryAccent,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = IceWhite
+                color = palette.textPrimary
             )
         }
     }
@@ -933,10 +1107,10 @@ private fun DeviceQuickChip(
 
 @Composable
 private fun omnixTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = ElectricCyan,
-    unfocusedBorderColor = GlassBorderBlue,
-    focusedTextColor = IceWhite,
-    unfocusedTextColor = IceWhite,
-    focusedLabelColor = ElectricCyan,
-    unfocusedLabelColor = MutedSlateBlue
+    focusedBorderColor = LocalOmnixPalette.current.primaryAccent,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+    focusedTextColor = LocalOmnixPalette.current.textPrimary,
+    unfocusedTextColor = LocalOmnixPalette.current.textPrimary,
+    focusedLabelColor = LocalOmnixPalette.current.primaryAccent,
+    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
 )

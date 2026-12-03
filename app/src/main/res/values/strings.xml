@@ -12,4 +12,11 @@
     <string name="cd_add_note">Add note or reminder</string>
     <string name="cd_share_app">Share OMNIX app link</string>
     <string name="notification_listener_label">OMNIX Call &amp; Message AI</string>
+    <string name="quick_tile_label">Ask OMNIX</string>
+    <string name="shortcut_voice_short">Voice Ask</string>
+    <string name="shortcut_voice_long">Ask OMNIX by Voice</string>
+    <string name="shortcut_chat_short">AI Chat</string>
+    <string name="shortcut_chat_long">Open OMNIX AI Chat</string>
+    <string name="shortcut_control_short">Phone Control</string>
+    <string name="shortcut_control_long">AI Phone &amp; Call Control</string>
 </resources>

@@ -1,30 +1,68 @@
 package com.example.data.repository
 
+import android.graphics.Bitmap
 import android.util.Log
 import com.example.core.AppLanguage
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.OmnixDao
+import com.example.data.local.UserMemoryEntity
 import com.example.data.preferences.ResponseStyle
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "ChatRepository"
-private const val PRIMARY_MODEL_NAME = "gemini-3.8-flash"
+private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded",
+)
 
 sealed interface StreamChunkResult {
     data class Partial(val accumulatedText: String) : StreamChunkResult
     data class Completed(val finalText: String) : StreamChunkResult
     data class Error(val message: String) : StreamChunkResult
+}
+
+enum class AiStudioTool(val labelEn: String, val labelHi: String) {
+    SUMMARIZE("Summarize", "सारांश"),
+    TRANSLATE("Translate", "अनुवाद"),
+    OCR_EXTRACT("Extract / OCR", "टेक्स्ट निकालें"),
+    WRITING("Writing Pro", "लेखन सहायक"),
+    STUDY("Study Tutor", "अध्ययन सहायता"),
+    BUSINESS("Business Brief", "बिज़नेस ड्राफ्ट"),
+    RESEARCH("Deep Research", "रिसर्च विश्लेषण")
 }
 
 class ChatRepository(private val dao: OmnixDao) {
@@ -33,21 +71,42 @@ class ChatRepository(private val dao: OmnixDao) {
         "You are OMNIX, a sleek, intelligent, helpful Android personal assistant. " +
             "Tagline: 'One Intelligence. Every Possibility.' " +
             "Be clear, accurate, respectful, and helpful. " +
-            "Never claim to have placed calls, sent SMS messages, or modified external systems directly—instead, inform the user that OMNIX will open the system app only after their confirmation. " +
-            "Respond cleanly without unnecessary filler."
+            "Never claim to have placed calls, sent SMS/WhatsApp messages, or modified external systems directly—instead, inform the user that OMNIX opens the system app only after their confirmation. " +
+            "Never pretend offline features use live cloud data. Respond cleanly without unnecessary filler."
+
+    private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            systemInstruction = content { text(systemPromptText) },
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            }
+        )
 
     private val baseModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = PRIMARY_MODEL_NAME,
-            systemInstruction = content { text(systemPromptText) }
-        )
+        // gemini-4-hydrogen defaults to HIGH thinking and rejects MINIMAL; LOW keeps latency responsive.
+        createModel(modelName = PRIMARY_MODEL_NAME, level = ThinkingLevel.LOW)
     }
 
     private val fastFallbackModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FALLBACK_MODEL_NAME,
-            systemInstruction = content { text(systemPromptText) }
-        )
+        createModel(modelName = FALLBACK_MODEL_NAME, level = ThinkingLevel.MINIMAL)
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
     }
 
     val messagesFlow: Flow<List<ChatMessageEntity>> = dao.observeChatMessages()
@@ -63,6 +122,12 @@ class ChatRepository(private val dao: OmnixDao) {
         )
     }
 
+    suspend fun searchMessages(query: String): List<ChatMessageEntity> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList()
+        return dao.searchChatMessages(clean)
+    }
+
     suspend fun clearHistory() {
         dao.clearChatMessages()
     }
@@ -71,13 +136,15 @@ class ChatRepository(private val dao: OmnixDao) {
         userPrompt: String,
         language: AppLanguage,
         responseStyle: ResponseStyle,
-        proPreviewEnabled: Boolean
+        proPreviewEnabled: Boolean,
+        memories: List<UserMemoryEntity> = emptyList(),
+        userPersonaNote: String = ""
     ): Flow<StreamChunkResult> = flow {
         val accumulated = StringBuilder()
         try {
             val pastMessages = dao.getAllChatMessagesOnce()
                 .filter { it.role == "user" || it.role == "model" }
-                .dropLast(1) // Exclude the just-saved current user prompt
+                .dropLast(1)
 
             val sanitizedHistory = buildAlternatingHistory(pastMessages).takeLast(12)
 
@@ -95,12 +162,19 @@ class ChatRepository(private val dao: OmnixDao) {
                 AppLanguage.ENGLISH -> "Respond in clear, natural English."
             }
 
+            val memoryContext = buildMemoryContext(memories, userPersonaNote)
+
             val enrichedPrompt = buildString {
                 append("[Preferences: ")
                 append(languageInstruction)
                 append(" ")
                 append(styleInstruction)
-                append("]\n\n")
+                append("]\n")
+                if (memoryContext.isNotBlank()) {
+                    append(memoryContext)
+                    append("\n")
+                }
+                append("\n")
                 append(userPrompt)
             }
 
@@ -108,9 +182,9 @@ class ChatRepository(private val dao: OmnixDao) {
                 text(enrichedPrompt)
             }
 
-            var streamTimedOutWithNoData = false
+            var shouldFallback = false
             try {
-                withTimeout(40_000L) {
+                withTimeout(PRIMARY_TIMEOUT_MS) {
                     baseModel.generateContentStream(requestContents).collect { chunk ->
                         val chunkText = chunk.text.orEmpty()
                         if (chunkText.isNotEmpty()) {
@@ -121,21 +195,33 @@ class ChatRepository(private val dao: OmnixDao) {
                 }
             } catch (e: TimeoutCancellationException) {
                 if (accumulated.isNotBlank()) {
-                    Log.w(TAG, "Stream hit 40s window after receiving partial response; finalizing.")
+                    Log.w(TAG, "Primary stream hit timeout after receiving partial response; finalizing.")
                 } else {
-                    Log.w(TAG, "Primary stream timed out at 40s with no chunks; trying unary fallback.", e)
-                    streamTimedOutWithNoData = true
+                    currentCoroutineContext().ensureActive()
+                    Log.w(TAG, "Primary stream timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over.", e)
+                    shouldFallback = true
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (accumulated.isBlank() && isTransientAiFailure(e)) {
+                    currentCoroutineContext().ensureActive()
+                    Log.w(TAG, "Primary stream hit transient error; failing over to fallback model.", e)
+                    shouldFallback = true
+                } else {
+                    throw e
                 }
             }
 
-            if (streamTimedOutWithNoData) {
-                val fallbackResponse = withTimeout(20_000L) {
-                    fastFallbackModel.generateContent(requestContents)
-                }
-                val fallbackText = fallbackResponse.text?.trim().orEmpty()
-                if (fallbackText.isNotEmpty()) {
-                    emit(StreamChunkResult.Completed(fallbackText))
-                    return@flow
+            if (shouldFallback) {
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    fastFallbackModel.generateContentStream(requestContents).collect { chunk ->
+                        val chunkText = chunk.text.orEmpty()
+                        if (chunkText.isNotEmpty()) {
+                            accumulated.append(chunkText)
+                            emit(StreamChunkResult.Partial(accumulated.toString()))
+                        }
+                    }
                 }
             }
 
@@ -157,43 +243,125 @@ class ChatRepository(private val dao: OmnixDao) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Gemini streaming failed", e)
-            val rawDetail = e.localizedMessage.orEmpty()
-            val detail = if (rawDetail.contains("Default FirebaseApp is not initialized", ignoreCase = true)) {
-                if (language == AppLanguage.HINDI) {
-                    "इस APK बिल्ड में Firebase कॉन्फ़िगरेशन (google-services.json) शामिल नहीं है। कृपया GitHub repo में app/google-services.json जोड़कर नया APK बिल्ड करें।"
-                } else {
-                    "Firebase configuration (google-services.json) is missing in this APK build. Add app/google-services.json to your GitHub repo and rebuild the APK."
-                }
-            } else {
-                rawDetail.takeIf { it.isNotBlank() } ?: "Unable to reach OMNIX AI service."
-            }
-            emit(StreamChunkResult.Error(detail))
+            emit(StreamChunkResult.Error(mapAiErrorMessage(e, language)))
         }
     }.flowOn(Dispatchers.IO)
+
+    suspend fun analyzeImageOrDocument(
+        prompt: String,
+        bitmap: Bitmap?,
+        attachmentBytes: ByteArray?,
+        attachmentMimeType: String?,
+        memories: List<UserMemoryEntity>,
+        language: AppLanguage
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val langHint = if (language == AppLanguage.HINDI) {
+            "Respond in natural Hindi (Devanagari) with clear bullet points where appropriate."
+        } else {
+            "Respond in clear, structured English."
+        }
+        val memoryContext = buildMemoryContext(memories, "")
+        val inputContent = content(role = "user") {
+            if (bitmap != null) {
+                image(bitmap)
+            }
+            if (attachmentBytes != null && !attachmentMimeType.isNullOrBlank()) {
+                inlineData(attachmentBytes, attachmentMimeType)
+            }
+            text(
+                buildString {
+                    append("[$langHint]\n")
+                    if (memoryContext.isNotBlank()) append("$memoryContext\n")
+                    append(prompt.ifBlank { "Analyze this carefully and summarize key details." })
+                }
+            )
+        }
+        generateWithFallback(listOf(inputContent), language)
+    }
+
+    suspend fun runAiStudioTool(
+        tool: AiStudioTool,
+        inputText: String,
+        targetLanguageLabel: String,
+        bitmap: Bitmap?,
+        attachmentBytes: ByteArray?,
+        attachmentMimeType: String?,
+        language: AppLanguage
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val langHint = if (language == AppLanguage.HINDI) {
+            "Respond clearly in Hindi unless translating to another specified language."
+        } else {
+            "Respond clearly in English unless translating to another specified language."
+        }
+        val toolInstruction = when (tool) {
+            AiStudioTool.SUMMARIZE -> "Provide an executive summary followed by concise key takeaways:"
+            AiStudioTool.TRANSLATE -> "Translate the content accurately and naturally into $targetLanguageLabel while preserving tone and meaning:"
+            AiStudioTool.OCR_EXTRACT -> "Extract all readable text accurately from the attached image/document, preserving structure and cleaning noise:"
+            AiStudioTool.WRITING -> "Polish, rewrite, and elevate the following text cleanly (offer 1 improved version + brief notes):"
+            AiStudioTool.STUDY -> "Explain this concept step by step like a patient tutor with examples and a 3-point recap:"
+            AiStudioTool.BUSINESS -> "Create a structured professional business brief, email, or action plan from the following:"
+            AiStudioTool.RESEARCH -> "Analyze the topic deeply, compare perspectives, list verified reasoning steps, and highlight open questions:"
+        }
+        val multimodalContent = content(role = "user") {
+            if (bitmap != null) image(bitmap)
+            if (attachmentBytes != null && !attachmentMimeType.isNullOrBlank()) {
+                inlineData(attachmentBytes, attachmentMimeType)
+            }
+            text("[$langHint]\n$toolInstruction\n\n${inputText.trim()}")
+        }
+        generateWithFallback(listOf(multimodalContent), language)
+    }
 
     suspend fun generateSingleReply(
         prompt: String,
         language: AppLanguage
-    ): Result<String> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+    ): Result<String> = withContext(Dispatchers.IO) {
         val langHint = if (language == AppLanguage.HINDI) {
             "Respond naturally in Hindi (or Hinglish if the incoming message is Hinglish), concise and polite, ready to send as a reply or SMS without extra quotes."
         } else {
             "Respond concisely, politely, and naturally, ready to send directly as a reply or SMS without extra quotes."
         }
         val fullPrompt = "[$langHint]\n\n$prompt"
+        generateWithFallback(listOf(content(role = "user") { text(fullPrompt) }), language)
+    }
+
+    private suspend fun generateWithFallback(
+        contents: List<Content>,
+        language: AppLanguage
+    ): Result<String> {
+        var shouldFallback = false
         try {
-            val response = withTimeout(25_000L) {
-                baseModel.generateContent(fullPrompt)
+            val response = withTimeout(PRIMARY_TIMEOUT_MS) {
+                baseModel.generateContent(contents)
             }
             val text = response.text?.trim().orEmpty()
             if (text.isNotEmpty()) {
-                return@withContext Result.success(text)
+                return Result.success(text)
             }
-        } catch (_: Exception) {
+            return Result.failure(IllegalStateException("OMNIX received an empty response from the model."))
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary unary request timed out after ${PRIMARY_TIMEOUT_MS}ms; trying fallback", e)
+            shouldFallback = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                Log.e(TAG, "Primary unary request failed with non-transient error", e)
+                return Result.failure(IllegalStateException(mapAiErrorMessage(e, language), e))
+            }
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary unary request hit transient error; trying fallback", e)
+            shouldFallback = true
         }
-        return@withContext try {
-            val fallback = withTimeout(20_000L) {
-                fastFallbackModel.generateContent(fullPrompt)
+
+        if (!shouldFallback) {
+            return Result.failure(IllegalStateException("Unable to complete AI request."))
+        }
+
+        return try {
+            val fallback = withTimeout(FALLBACK_TIMEOUT_MS) {
+                fastFallbackModel.generateContent(contents)
             }
             val text = fallback.text?.trim().orEmpty()
             if (text.isNotEmpty()) {
@@ -201,8 +369,52 @@ class ChatRepository(private val dao: OmnixDao) {
             } else {
                 Result.failure(IllegalStateException("Empty AI response"))
             }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Fallback AI request timed out", e)
+            val msg = if (language == AppLanguage.HINDI) {
+                "AI अनुरोध का समय समाप्त हो गया। कृपया पुनः प्रयास करें।"
+            } else {
+                "AI request timed out. Please try again."
+            }
+            Result.failure(IllegalStateException(msg, e))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            Log.e(TAG, "Fallback AI request failed", e)
+            Result.failure(IllegalStateException(mapAiErrorMessage(e, language), e))
+        }
+    }
+
+    private fun buildMemoryContext(
+        memories: List<UserMemoryEntity>,
+        personaNote: String
+    ): String {
+        val pinnedAndRecent = memories
+            .sortedWith(compareByDescending<UserMemoryEntity> { it.isPinned }.thenByDescending { it.updatedAtMillis })
+            .take(8)
+        if (pinnedAndRecent.isEmpty() && personaNote.isBlank()) return ""
+        return buildString {
+            append("[User-Approved Personal Memory Context:\n")
+            if (personaNote.isNotBlank()) {
+                append("- User Persona: ").append(personaNote.trim()).append("\n")
+            }
+            pinnedAndRecent.forEach { m ->
+                append("- [").append(m.category).append("] ").append(m.title).append(": ").append(m.content).append("\n")
+            }
+            append("Respect these preferences silently without repeating them unless asked.]")
+        }
+    }
+
+    private fun mapAiErrorMessage(e: Exception, language: AppLanguage): String {
+        val rawDetail = e.localizedMessage.orEmpty()
+        return if (rawDetail.contains("Default FirebaseApp is not initialized", ignoreCase = true)) {
+            if (language == AppLanguage.HINDI) {
+                "इस APK बिल्ड में Firebase कॉन्फ़िगरेशन (google-services.json) शामिल नहीं है।"
+            } else {
+                "Firebase configuration (google-services.json) is missing in this APK build."
+            }
+        } else {
+            rawDetail.takeIf { it.isNotBlank() } ?: "Unable to reach OMNIX AI service."
         }
     }
 

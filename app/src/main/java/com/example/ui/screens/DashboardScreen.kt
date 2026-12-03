@@ -24,15 +24,20 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.automirrored.filled.NoteAdd
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddAlert
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.Button
@@ -41,6 +46,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,6 +69,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -71,16 +79,9 @@ import com.example.data.local.NoteReminderEntity
 import com.example.ui.components.ConnectivityStatusPill
 import com.example.ui.components.GlowCard
 import com.example.ui.components.NeuralPulseOrb
-import com.example.ui.theme.CyberNavySurface
 import com.example.ui.theme.DeepSpaceNavy
-import com.example.ui.theme.ElectricBlue
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ElevatedNavyCard
 import com.example.ui.theme.EmeraldOnline
-import com.example.ui.theme.GlassBorderBlue
-import com.example.ui.theme.IceWhite
-import com.example.ui.theme.MistBlue
-import com.example.ui.theme.MutedSlateBlue
+import com.example.ui.theme.LocalOmnixPalette
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -99,72 +100,38 @@ fun DashboardScreen(
     strings: OmnixStrings,
     language: AppLanguage,
     isOnline: Boolean,
+    memoriesCount: Int,
     activeReminders: List<NoteReminderEntity>,
     recentNotes: List<NoteReminderEntity>,
     onOpenChat: () -> Unit,
-    onOpenVoiceChat: () -> Unit,
+    onQuickAskSubmit: (String) -> Unit,
+    onOpenVoiceAssistant: () -> Unit,
     onOpenSmartBrief: () -> Unit,
     onOpenCreateNote: () -> Unit,
     onOpenCreateReminder: () -> Unit,
     onRequestCall: () -> Unit,
     onRequestMessage: () -> Unit,
+    onOpenHubTab: () -> Unit,
+    onOpenMemoryScreen: () -> Unit,
     onOpenNotesTab: () -> Unit,
     onToggleReminderComplete: (NoteReminderEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalOmnixPalette.current
     var visible by remember { mutableStateOf(false) }
+    var quickInput by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { visible = true }
 
-    val quickActions = remember(strings) {
+    val quickActions = remember(strings, palette, memoriesCount) {
         listOf(
-            QuickActionItem(
-                id = "voice_ask",
-                label = strings.actionVoiceAsk,
-                icon = Icons.Filled.Mic,
-                accent = ElectricCyan,
-                testTag = "qa_voice_ask",
-                onClick = onOpenVoiceChat
-            ),
-            QuickActionItem(
-                id = "smart_brief",
-                label = strings.actionQuickDraft,
-                icon = Icons.Filled.AutoAwesome,
-                accent = ElectricBlue,
-                testTag = "qa_smart_brief",
-                onClick = onOpenSmartBrief
-            ),
-            QuickActionItem(
-                id = "new_note",
-                label = strings.actionNewNote,
-                icon = Icons.AutoMirrored.Filled.NoteAdd,
-                accent = ElectricCyan,
-                testTag = "qa_new_note",
-                onClick = onOpenCreateNote
-            ),
-            QuickActionItem(
-                id = "new_reminder",
-                label = strings.actionNewReminder,
-                icon = Icons.Filled.AddAlert,
-                accent = ElectricBlue,
-                testTag = "qa_new_reminder",
-                onClick = onOpenCreateReminder
-            ),
-            QuickActionItem(
-                id = "call",
-                label = strings.actionCallContact,
-                icon = Icons.Filled.Call,
-                accent = EmeraldOnline,
-                testTag = "qa_call",
-                onClick = onRequestCall
-            ),
-            QuickActionItem(
-                id = "message",
-                label = strings.actionSendMessage,
-                icon = Icons.AutoMirrored.Filled.Message,
-                accent = ElectricCyan,
-                testTag = "qa_message",
-                onClick = onRequestMessage
-            )
+            QuickActionItem("voice_ask", strings.actionVoiceAsk, Icons.Filled.Mic, palette.primaryAccent, "qa_voice_ask", onOpenVoiceAssistant),
+            QuickActionItem("smart_brief", strings.actionQuickDraft, Icons.Filled.AutoAwesome, palette.secondaryAccent, "qa_smart_brief", onOpenSmartBrief),
+            QuickActionItem("life_hub", strings.actionLifeTools, Icons.Filled.Explore, palette.primaryAccent, "qa_life_hub", onOpenHubTab),
+            QuickActionItem("memory_vault", "${strings.actionMemoryVault} ($memoriesCount)", Icons.Filled.Psychology, palette.secondaryAccent, "qa_memory_vault", onOpenMemoryScreen),
+            QuickActionItem("new_note", strings.actionNewNote, Icons.AutoMirrored.Filled.NoteAdd, palette.primaryAccent, "qa_new_note", onOpenCreateNote),
+            QuickActionItem("new_reminder", strings.actionNewReminder, Icons.Filled.AddAlert, palette.secondaryAccent, "qa_new_reminder", onOpenCreateReminder),
+            QuickActionItem("call", strings.actionCallContact, Icons.Filled.Call, EmeraldOnline, "qa_call", onRequestCall),
+            QuickActionItem("message", strings.actionSendMessage, Icons.AutoMirrored.Filled.Message, palette.primaryAccent, "qa_message", onRequestMessage)
         )
     }
 
@@ -187,9 +154,71 @@ fun DashboardScreen(
                     HeroCommandCard(
                         strings = strings,
                         isOnline = isOnline,
+                        memoriesCount = memoriesCount,
                         onOpenChat = onOpenChat,
-                        onOpenVoiceChat = onOpenVoiceChat
+                        onOpenVoiceChat = onOpenVoiceAssistant,
+                        onOpenMemory = onOpenMemoryScreen
                     )
+                }
+            }
+
+            // Inline Quick Ask Input Bar
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = quickInput,
+                        onValueChange = { quickInput = it },
+                        placeholder = { Text(strings.chatInputPlaceholder, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(18.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(
+                            onSend = {
+                                if (quickInput.isNotBlank()) {
+                                    onQuickAskSubmit(quickInput)
+                                    quickInput = ""
+                                }
+                            }
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = palette.primaryAccent,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedContainerColor = palette.surfaceCard,
+                            unfocusedContainerColor = palette.surfaceCard,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dashboard_quick_input")
+                    )
+                    Surface(
+                        onClick = {
+                            if (quickInput.isNotBlank()) {
+                                onQuickAskSubmit(quickInput)
+                                quickInput = ""
+                            } else {
+                                onOpenChat()
+                            }
+                        },
+                        shape = CircleShape,
+                        color = palette.secondaryAccent,
+                        modifier = Modifier
+                            .size(50.dp)
+                            .testTag("dashboard_quick_send")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = strings.askOmnixCta,
+                                tint = Color.White
+                            )
+                        }
+                    }
                 }
             }
 
@@ -198,7 +227,7 @@ fun DashboardScreen(
                     Text(
                         text = strings.quickActionsTitle,
                         style = MaterialTheme.typography.titleLarge,
-                        color = IceWhite
+                        color = palette.textPrimary
                     )
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                         val columns = if (maxWidth > 540.dp) 3 else 2
@@ -237,7 +266,7 @@ fun DashboardScreen(
                         Text(
                             text = strings.noRemindersYet,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MutedSlateBlue
+                            color = palette.textSecondary
                         )
                     }
                 } else {
@@ -266,7 +295,7 @@ fun DashboardScreen(
                         Text(
                             text = strings.noNotesYet,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MutedSlateBlue
+                            color = palette.textSecondary
                         )
                     }
                 } else {
@@ -277,7 +306,7 @@ fun DashboardScreen(
                                     Icon(
                                         imageVector = Icons.Outlined.Description,
                                         contentDescription = null,
-                                        tint = ElectricCyan,
+                                        tint = palette.primaryAccent,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
@@ -285,7 +314,7 @@ fun DashboardScreen(
                                         Text(
                                             text = note.title,
                                             style = MaterialTheme.typography.titleMedium,
-                                            color = IceWhite,
+                                            color = palette.textPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -293,7 +322,7 @@ fun DashboardScreen(
                                             Text(
                                                 text = note.content,
                                                 style = MaterialTheme.typography.bodyMedium,
-                                                color = MistBlue,
+                                                color = palette.textSecondary,
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -314,9 +343,12 @@ fun DashboardScreen(
 private fun HeroCommandCard(
     strings: OmnixStrings,
     isOnline: Boolean,
+    memoriesCount: Int,
     onOpenChat: () -> Unit,
-    onOpenVoiceChat: () -> Unit
+    onOpenVoiceChat: () -> Unit,
+    onOpenMemory: () -> Unit
 ) {
+    val palette = LocalOmnixPalette.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -324,11 +356,11 @@ private fun HeroCommandCard(
             .border(
                 width = 1.2.dp,
                 brush = Brush.linearGradient(
-                    listOf(ElectricCyan.copy(alpha = 0.8f), ElectricBlue, GlassBorderBlue)
+                    listOf(palette.primaryAccent.copy(alpha = 0.8f), palette.secondaryAccent, MaterialTheme.colorScheme.outline)
                 ),
                 shape = RoundedCornerShape(24.dp)
             )
-            .background(CyberNavySurface)
+            .background(palette.surfaceCard)
     ) {
         Image(
             painter = painterResource(id = R.drawable.omnix_hero_core_1796148968323),
@@ -336,7 +368,7 @@ private fun HeroCommandCard(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .matchParentSize()
-                .alpha(0.38f)
+                .alpha(if (palette.isDark) 0.35f else 0.14f)
         )
         Box(
             modifier = Modifier
@@ -344,8 +376,8 @@ private fun HeroCommandCard(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            DeepSpaceNavy.copy(alpha = 0.55f),
-                            DeepSpaceNavy.copy(alpha = 0.88f)
+                            palette.surfaceCard.copy(alpha = 0.6f),
+                            palette.backgroundTop.copy(alpha = 0.88f)
                         )
                     )
                 )
@@ -362,11 +394,19 @@ private fun HeroCommandCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ConnectivityStatusPill(isOnline = isOnline, strings = strings)
-                Text(
-                    text = strings.statusReady,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ElectricCyan
-                )
+                Surface(
+                    onClick = onOpenMemory,
+                    shape = RoundedCornerShape(50),
+                    color = palette.primaryAccent.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = "${strings.actionMemoryVault}: $memoriesCount",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.primaryAccent,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
             }
 
             Row(
@@ -381,13 +421,13 @@ private fun HeroCommandCard(
                     Text(
                         text = strings.heroTitle,
                         style = MaterialTheme.typography.headlineMedium,
-                        color = IceWhite
+                        color = palette.textPrimary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = strings.heroSubtitle,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MistBlue
+                        color = palette.textSecondary
                     )
                 }
             }
@@ -399,8 +439,8 @@ private fun HeroCommandCard(
                 Button(
                     onClick = onOpenChat,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ElectricBlue,
-                        contentColor = IceWhite
+                        containerColor = palette.secondaryAccent,
+                        contentColor = Color.White
                     ),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -419,7 +459,7 @@ private fun HeroCommandCard(
 
                 OutlinedButton(
                     onClick = onOpenVoiceChat,
-                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.7f)),
+                    border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.7f)),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -429,11 +469,11 @@ private fun HeroCommandCard(
                     Icon(
                         imageVector = Icons.Filled.Mic,
                         contentDescription = null,
-                        tint = ElectricCyan,
+                        tint = palette.primaryAccent,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(strings.voiceCommandCta, color = ElectricCyan, fontWeight = FontWeight.SemiBold)
+                    Text(strings.voiceCommandCta, color = palette.primaryAccent, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -445,24 +485,25 @@ private fun QuickActionTile(
     item: QuickActionItem,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalOmnixPalette.current
     Surface(
         onClick = item.onClick,
         shape = RoundedCornerShape(18.dp),
-        color = ElevatedNavyCard.copy(alpha = 0.9f),
-        border = BorderStroke(1.dp, GlassBorderBlue),
+        color = palette.elevatedCard.copy(alpha = 0.92f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier
-            .height(74.dp)
+            .height(72.dp)
             .testTag(item.testTag)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
                     .background(item.accent.copy(alpha = 0.16f))
                     .border(1.dp, item.accent.copy(alpha = 0.5f), CircleShape),
@@ -472,14 +513,14 @@ private fun QuickActionTile(
                     imageVector = item.icon,
                     contentDescription = item.label,
                     tint = item.accent,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = item.label,
                 style = MaterialTheme.typography.titleMedium,
-                color = IceWhite,
+                color = palette.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -493,6 +534,7 @@ private fun SectionPreviewHeader(
     actionText: String,
     onAction: () -> Unit
 ) {
+    val palette = LocalOmnixPalette.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -501,10 +543,10 @@ private fun SectionPreviewHeader(
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge,
-            color = IceWhite
+            color = palette.textPrimary
         )
         TextButton(onClick = onAction) {
-            Text(text = actionText, color = ElectricCyan)
+            Text(text = actionText, color = palette.primaryAccent)
         }
     }
 }
@@ -516,6 +558,7 @@ private fun DashboardReminderRow(
     onToggle: () -> Unit,
     onOpen: () -> Unit
 ) {
+    val palette = LocalOmnixPalette.current
     val timeFormatted = remember(item.reminderAtMillis, language) {
         item.reminderAtMillis?.let { millis ->
             val locale = if (language == AppLanguage.HINDI) Locale.forLanguageTag("hi-IN") else Locale.getDefault()
@@ -532,14 +575,14 @@ private fun DashboardReminderRow(
                 Icon(
                     imageVector = if (item.isCompleted) Icons.Filled.CheckCircle else Icons.Outlined.Circle,
                     contentDescription = stringResource(id = R.string.cd_toggle_complete),
-                    tint = if (item.isCompleted) EmeraldOnline else ElectricCyan
+                    tint = if (item.isCompleted) EmeraldOnline else palette.primaryAccent
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = item.title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = IceWhite,
+                    color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -547,7 +590,7 @@ private fun DashboardReminderRow(
                     Text(
                         text = timeFormatted,
                         style = MaterialTheme.typography.labelMedium,
-                        color = ElectricCyan
+                        color = palette.primaryAccent
                     )
                 }
             }

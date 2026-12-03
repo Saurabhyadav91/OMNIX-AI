@@ -6,28 +6,41 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.example.core.configureAppCheck
 import com.example.notifications.ReminderScheduler
 import com.example.ui.OmnixRoot
-import com.example.ui.theme.OmnixTheme
 
 class MainActivity : ComponentActivity() {
+
+    private var launchRouteState by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Configure Firebase App Check with launch intent before rendering Compose UI or ViewModels.
         configureAppCheck(this, intent)
         ReminderScheduler.ensureNotificationChannel(this)
+        launchRouteState = intent?.getStringExtra(EXTRA_OMNIX_ROUTE)
 
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
         )
 
         setContent {
-            OmnixTheme {
-                OmnixRoot()
-            }
+            OmnixRoot(
+                launchRoute = launchRouteState,
+                onConsumedLaunchRoute = { launchRouteState = null }
+            )
         }
     }
 
@@ -35,5 +48,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         configureAppCheck(this, intent)
+        val requested = intent.getStringExtra(EXTRA_OMNIX_ROUTE)
+        if (!requested.isNullOrBlank()) {
+            launchRouteState = requested
+        }
+    }
+
+    companion object {
+        const val EXTRA_OMNIX_ROUTE = "omnix_route"
     }
 }

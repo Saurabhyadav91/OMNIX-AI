@@ -1,31 +1,56 @@
-# OMNIX — Personal AI Assistant (Android)
+# OMNIX — Ultimate AI Personal Phone Assistant
 
 **Tagline:** *One Intelligence. Every Possibility.*
 
-OMNIX is a native Android application built with **Kotlin** and **Jetpack Compose** featuring a futuristic dark-navy and electric-blue interface, bilingual **English & Hindi** support, live **Gemini AI** streaming chat, on-device **Speech-to-Text** & **Text-to-Speech**, local **Room** notes & reminders with scheduled notifications, one-tap **App URL sharing**, and an in-app **APK** download/save option.
+OMNIX is a production-structured bilingual (**English & हिन्दी**) Android Personal Phone Assistant built with **Kotlin & Jetpack Compose (Material 3)**, powered by **Firebase AI Logic** (Gemini + App Check), **Google Sign-In + Firestore Cloud Sync**, **Room + DataStore** offline storage, multimodal **Image & Document AI Studio**, **Voice Core**, **Smart Phone Control**, **Personal Memory Vault**, and an optional **FastAPI Companion Backend** (`/backend/`).
 
 ---
 
-## Tech Stack
+## Core Capabilities
 
-- **Language & UI:** Kotlin, Jetpack Compose, Material Design 3
-- **AI Engine:** Firebase AI Logic (`gemini-3.8-flash` streaming with `gemini-3.5-flash-lite` fallback) & Firebase App Check
-- **Local Persistence:** Room Database (Notes, Reminders, Chat History) & Jetpack DataStore (Language, Share URL & Voice/UI preferences)
-- **Voice & Notifications:** Android `SpeechRecognizer`, `TextToSpeech`, `AlarmManager` + `NotificationCompat`
+- **OMNIX AI Brain**: Streaming bilingual Gemini 3.8 Flash (with 3.5 Flash Lite fallback), personal memory context injection, conversation history search, and multimodal image/camera/PDF analysis.
+- **Voice Core & Dual Activation**: Speech-to-Text (`SpeechRecognizer` + fallback activity), customizable TTS voice/speed/volume, barge-in interruption, continuous conversation mode, Android **Quick Settings Tile**, **App Shortcuts** (Chat / Voice / Control), and opt-in **Quick-Launch Notification**.
+- **Offline + Online Intelligence**: Auto/Online/Offline network modes, offline expression/scientific math evaluator (`%`, `sqrt`, `sin/cos/tan`, `log`, `^`), offline & live currency converter, unit converter, Open-Meteo live weather, local notes/reminders, device diagnostics, and launchable app search.
+- **Long-Term Personal Memory Vault**: User-approved `Preference`, `Personal`, `Instruction`, and `Context` memories with pin, edit, delete, clear-all, JSON data export, and explicit permission prompts before storing sensitive details.
+- **Calling, WhatsApp & Phone Control**: Contact picker, AI reply & message drafting, confirmation-gated Dialer / SMS / WhatsApp launchers, incoming notification listener assistant, flashlight, media/ring sliders, mute toggle, system shortcuts, and installed app launcher.
+- **Theme, Account & Privacy**: Light & Dark modes with 4 accent palettes, Google Sign-In (`CredentialManager`), zero-trust owner-scoped Firestore rules, usage quota tracking, and complete local+cloud data deletion.
 
 ---
 
-## Opening & Building in Android Studio
+## Project Structure
 
-1. **Extract or Clone the Project**
-   - Open the root directory in **Android Studio** (Meerkat / Narwhal or newer with AGP 9.1.1 & JDK 17/11).
-2. **Firebase Configuration**
-   - Firebase client config files (`app/google-services.json` and `app/src/main/res/values/firebase_applet_config.xml`) are included.
-   - If you connect your own Firebase project, replace `app/google-services.json`, register your Android signing SHA-1/SHA-256 fingerprints in the Firebase Console, and deploy `firestore.rules`.
-3. **Environment Secrets (Optional)**
-   - Signing keystores and `.env` are excluded from exports for security. Copy `.env.example` to `.env` if you add custom build-time properties.
-4. **Build Debug APK**
-   ```bash
-   gradle :app:assembleDebug
-   ```
-   Or select **Build > Build Bundle(s) / APK(s) > Build APK(s)** in Android Studio.
+- `/app/` — Native Android Kotlin + Jetpack Compose application (`com.aistudio.omnix.qzxvkp`).
+- `/backend/` — Modular Python FastAPI + SQLite companion API (`/health`, `/v1/chat`, `/v1/memories`, `/v1/entitlements`).
+- `/firestore.rules`, `/firebase-blueprint.json`, `/firestore.test.js` — Firestore schema & emulator-tested security rules.
+- `/ARCHITECTURE.md` — Detailed system architecture, schemas, Play Policy permissions matrix, OS limitations, and iOS KMP roadmap.
+
+---
+
+## Building & Testing
+
+### Android App
+```bash
+# Compile Debug APK
+gradle :app:assembleDebug
+
+# Run Android JVM unit tests
+gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --tests "com.example.Omnix*"
+```
+*(Signing keystores and `.env` secrets are never stored in plain source; configure CI secrets or AI Studio Secrets panel.)*
+
+### Firestore Security Rules
+```bash
+npx firebase emulators:start --only firestore
+FIRESTORE_EMULATOR_HOST="127.0.0.1:8085" node --test firestore.test.js
+```
+
+### FastAPI Companion Backend (`/backend/`)
+```bash
+cd backend
+cp .env.example .env
+pip install -r requirements.txt
+uvicorn app.main:app --host 0.0.0.0 --port 8080
+
+# Run backend unit tests (zero external deps required)
+python3 -m unittest discover -s backend/tests -v
+```

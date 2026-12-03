@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="omnix_voice"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_voice_short"
+        android:shortcutLongLabel="@string/shortcut_voice_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aistudio.omnix.qzxvkp"
+            android:targetClass="com.example.MainActivity">
+            <extra android:name="omnix_route" android:value="voice" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="omnix_chat"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_chat_short"
+        android:shortcutLongLabel="@string/shortcut_chat_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aistudio.omnix.qzxvkp"
+            android:targetClass="com.example.MainActivity">
+            <extra android:name="omnix_route" android:value="chat" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="omnix_control"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_control_short"
+        android:shortcutLongLabel="@string/shortcut_control_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aistudio.omnix.qzxvkp"
+            android:targetClass="com.example.MainActivity">
+            <extra android:name="omnix_route" android:value="control" />
+        </intent>
+    </shortcut>
+</shortcuts>
