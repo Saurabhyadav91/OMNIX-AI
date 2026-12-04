@@ -35,19 +35,50 @@ jobs:
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Prepare signing keystores
+      - name: Prepare Debug signing keystore
+        id: prep_debug
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          EXPECTED_DEBUG_SHA1: ${{ secrets.DEBUG_KEYSTORE_SHA1 }}
         run: |
-          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
+          if [ ! -f debug.keystore ] && [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > debug.keystore || rm -f debug.keystore
+          fi
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
           fi
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            echo "::error::Persistent debug.keystore is missing. Add DEBUG_KEYSTORE_BASE64 in GitHub Actions Secrets so CI uses the persistent Debug Keystore instead of generating random keys."
+            exit 1
           fi
+          TARGET_SHA1_HEX=$(printf '%s' "${EXPECTED_DEBUG_SHA1:-0A:5B:37:7D:36:AA:BA:B6:78:3F:9B:F6:CB:DD:C2:D8:08:11:9C:3B}" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
+          ACTUAL_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | awk '/SHA1:/ {print $2; exit}')
+          ACTUAL_SHA1_HEX=$(printf '%s' "$ACTUAL_SHA1" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
+          if [ -z "$ACTUAL_SHA1_HEX" ]; then
+            echo "::error::Unable to read SHA-1 fingerprint from debug.keystore."
+            exit 1
+          fi
+          echo "Debug Keystore SHA-1: $ACTUAL_SHA1"
+          if [ "$ACTUAL_SHA1_HEX" != "$TARGET_SHA1_HEX" ]; then
+            echo "::error::Debug keystore SHA-1 mismatch! Expected $TARGET_SHA1_HEX, got $ACTUAL_SHA1_HEX"
+            exit 1
+          fi
+
+      - name: Prepare Release signing keystore (separate from Debug)
+        id: prep_release
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
           rm -f /tmp/omnix-upload-key.jks
-          keytool -importkeystore \
-            -srckeystore debug.keystore -srcstoretype JKS -srcstorepass android -srcalias androiddebugkey \
-            -destkeystore /tmp/omnix-upload-key.jks -deststoretype PKCS12 -deststorepass android -destalias upload -destkeypass android \
-            -noprompt
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_STORE_PASSWORD" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > /tmp/omnix-upload-key.jks
+            echo "has_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Release signing secrets are not configured. Skipping Release APK build to keep Debug and Release signing strictly separate."
+            echo "has_release=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Verify or restore google-services.json
         env:
@@ -86,17 +117,47 @@ jobs:
         run: gradle :app:assembleDebug --no-daemon -PciBuildNumber=${{ github.run_number }}
 
       - name: Build Release APK
+        if: steps.prep_release.outputs.has_release == 'true'
         env:
           KEYSTORE_PATH: /tmp/omnix-upload-key.jks
-          STORE_PASSWORD: android
-          KEY_PASSWORD: android
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: gradle :app:assembleRelease --no-daemon -PciBuildNumber=${{ github.run_number }}
 
       - name: Prepare APK artifacts
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/OMNIX-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk dist/OMNIX.apk
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk dist/OMNIX.apk
+          fi
+
+      - name: Verify APK signing certificates
+        env:
+          EXPECTED_DEBUG_SHA1: ${{ secrets.DEBUG_KEYSTORE_SHA1 }}
+        run: |
+          APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in $ANDROID_SDK_ROOT/build-tools"
+            exit 1
+          fi
+          TARGET_SHA1_HEX=$(printf '%s' "${EXPECTED_DEBUG_SHA1:-0A:5B:37:7D:36:AA:BA:B6:78:3F:9B:F6:CB:DD:C2:D8:08:11:9C:3B}" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          echo "=== Debug APK Certificate ==="
+          "$APKSIGNER" verify --print-certs dist/OMNIX-debug.apk
+          DEBUG_CERT_SHA1=$("$APKSIGNER" verify --print-certs dist/OMNIX-debug.apk | awk '/SHA-1 digest:/ {print tolower($NF); exit}')
+          if [ "$DEBUG_CERT_SHA1" != "$TARGET_SHA1_HEX" ]; then
+            echo "::error::Debug APK SHA-1 mismatch! Expected $TARGET_SHA1_HEX, got $DEBUG_CERT_SHA1"
+            exit 1
+          fi
+          if [ -f dist/OMNIX.apk ]; then
+            echo "=== Release APK Certificate ==="
+            "$APKSIGNER" verify --print-certs dist/OMNIX.apk
+            RELEASE_CERT_SHA1=$("$APKSIGNER" verify --print-certs dist/OMNIX.apk | awk '/SHA-1 digest:/ {print tolower($NF); exit}')
+            if [ "$RELEASE_CERT_SHA1" = "$DEBUG_CERT_SHA1" ]; then
+              echo "::error::Release APK must NOT use the Debug signing certificate!"
+              exit 1
+            fi
+          fi
 
       - name: Upload OMNIX Debug APK Artifact
         uses: actions/upload-artifact@v4
@@ -107,6 +168,7 @@ jobs:
           retention-days: 30
 
       - name: Upload OMNIX Release APK Artifact
+        if: steps.prep_release.outputs.has_release == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: OMNIX-apk
@@ -120,11 +182,15 @@ jobs:
         run: |
           VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
           TAG="v${VERSION_NAME:-1.0}-b${{ github.run_number }}"
-          NOTES="Automated OMNIX Android APK build #${{ github.run_number }} (commit ${{ github.sha }}). Download OMNIX-debug.apk (debug build) or OMNIX.apk (signed release build)."
+          NOTES="Automated OMNIX Android APK build #${{ github.run_number }} (commit ${{ github.sha }}). Download OMNIX-debug.apk (persistent debug build) or OMNIX.apk (if release signing secrets are configured)."
+          ASSETS=("dist/OMNIX-debug.apk")
+          if [ -f dist/OMNIX.apk ]; then
+            ASSETS+=("dist/OMNIX.apk")
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/OMNIX-debug.apk dist/OMNIX.apk --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
-            gh release create "$TAG" dist/OMNIX-debug.apk dist/OMNIX.apk \
+            gh release create "$TAG" "${ASSETS[@]}" \
               --title "OMNIX $TAG" \
               --notes "$NOTES" \
               --latest
